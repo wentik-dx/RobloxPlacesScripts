@@ -877,6 +877,16 @@ function M.breakBlock(block, isAlive, interval, timeout)
     return true
 end
 
+local function resolveBlockById(blockId)
+    for _, b in ipairs(Net.getPlotBlocks()) do
+        if b:GetAttribute("ID") == blockId then return b end
+    end
+    for _, b in ipairs(Net.getBlocks()) do
+        if b:GetAttribute("ID") == blockId then return b end
+    end
+    return nil
+end
+
 -- Picks up a broken block. Yielding; call from a coroutine.
 function M.pickupBlock(block, isAlive, timeout)
     if not block then return false end
@@ -886,6 +896,9 @@ function M.pickupBlock(block, isAlive, timeout)
     while os.clock() < deadline do
         if not isAlive() then return false end
         if Net.isHeldBlock() then return true end
+        if not block.Parent then
+            block = resolveBlockById(blockId) or block
+        end
         if block.Parent then
             Net.firePickup(block)
         else
@@ -963,9 +976,18 @@ local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 
+local LocalPlayer = Players.LocalPlayer
+
+-- Executors may load the script before LocalPlayer is fully available.
+local function player()
+    if LocalPlayer and LocalPlayer.Parent then return LocalPlayer end
+    LocalPlayer = Players.LocalPlayer
+    return LocalPlayer
+end
+
 local M = {}
 
-M.LP = Players.LocalPlayer
+M.LP = LocalPlayer
 M.RS = RS
 M.events = nil
 M.mouse = nil
@@ -986,7 +1008,8 @@ local blockNameCache = nil
 local noclipParts = setmetatable({}, { __mode = "k" })
 
 function M.init()
-    pcall(function() M.mouse = LocalPlayer:GetMouse() end)
+    M.LP = player()
+    pcall(function() M.mouse = player():GetMouse() end)
     local ok, ev = pcall(function() return RS:WaitForChild("Events", 20) end)
     if ok and ev then M.events = ev end
     pcall(function()
@@ -1033,22 +1056,22 @@ end
 
 -- Character ---------------------------------------------------------------
 
-function M.getChar() return LocalPlayer.Character end
+function M.getChar() return player().Character end
 
 function M.getHum()
-    local c = LocalPlayer.Character
+    local c = player().Character
     if not c then return nil end
     return c:FindFirstChildOfClass("Humanoid")
 end
 
 function M.getRoot()
-    local c = LocalPlayer.Character
+    local c = player().Character
     if not c then return nil end
     return c:FindFirstChild("HumanoidRootPart")
 end
 
 function M.isAlive()
-    local c = LocalPlayer.Character
+    local c = player().Character
     if not c then return false end
     local h = c:FindFirstChildOfClass("Humanoid")
     local r = c:FindFirstChild("HumanoidRootPart")
@@ -1056,29 +1079,29 @@ function M.isAlive()
 end
 
 function M.isStunned()
-    local c = LocalPlayer.Character
+    local c = player().Character
     return c ~= nil and c:GetAttribute("Stunned") == true
 end
 
 function M.isAttacking()
-    local c = LocalPlayer.Character
+    local c = player().Character
     return c ~= nil and c:GetAttribute("Attacking") == true
 end
 
 function M.isHeldBlock()
-    local c = LocalPlayer.Character
+    local c = player().Character
     return c ~= nil and c:GetAttribute("HeldBlock") == true
 end
 
 function M.getCash()
-    local ls = LocalPlayer:FindFirstChild("leaderstats")
+    local ls = player():FindFirstChild("leaderstats")
     local cash = ls and ls:FindFirstChild("Cash")
     if cash and typeof(cash.Value) == "number" then return cash.Value end
     return 0
 end
 
 function M.getMaxBlocks()
-    return tonumber(LocalPlayer:GetAttribute("MaxBlocks")) or 0
+    return tonumber(player():GetAttribute("MaxBlocks")) or 0
 end
 
 function M.getBlocksCount()
@@ -1088,17 +1111,31 @@ function M.getBlocksCount()
     return #blocks:GetChildren()
 end
 
+-- Blocks on the own plot (broken blocks land here and are picked up there).
+function M.getPlotBlocks()
+    local out = {}
+    local plot = M.getPlot()
+    local blocks = plot and plot:FindFirstChild("Blocks")
+    if not blocks then return out end
+    for _, ch in ipairs(blocks:GetChildren()) do
+        if ch:GetAttribute("Block") then
+            table.insert(out, ch)
+        end
+    end
+    return out
+end
+
 -- Tools -------------------------------------------------------------------
 
 function M.getTools(includeEquipped)
     local list = {}
-    local bp = LocalPlayer:FindFirstChild("Backpack")
+    local bp = player():FindFirstChild("Backpack")
     if bp then
         for _, t in ipairs(bp:GetChildren()) do
             if t:IsA("Tool") then table.insert(list, t) end
         end
     end
-    local c = LocalPlayer.Character
+    local c = player().Character
     if includeEquipped ~= false and c then
         for _, t in ipairs(c:GetChildren()) do
             if t:IsA("Tool") then table.insert(list, t) end
@@ -1108,7 +1145,7 @@ function M.getTools(includeEquipped)
 end
 
 function M.getEquippedTool()
-    local c = LocalPlayer.Character
+    local c = player().Character
     if not c then return nil end
     return c:FindFirstChildOfClass("Tool")
 end
@@ -1118,7 +1155,7 @@ function M.equip(tool)
     local hum = M.getHum()
     if not hum then return false end
     if M.getEquippedTool() == tool then return true end
-    local c = LocalPlayer.Character
+    local c = player().Character
     if c and c:GetAttribute("ToolsLocked") == true then return false end
     pcall(function() hum:UnequipTools() end)
     local ok = pcall(function() hum:EquipTool(tool) end)
@@ -1305,7 +1342,7 @@ function M.refreshPlot()
     if not plotCache or not plotCache.Parent then
         local plots = Workspace:FindFirstChild("Plots")
         if plots then
-            plotCache = plots:FindFirstChild(LocalPlayer.Name) or plotCache
+            plotCache = plots:FindFirstChild(player().Name) or plotCache
         end
     end
     return plotCache
@@ -1317,7 +1354,7 @@ function M.getPlot()
     end
     local plots = Workspace:FindFirstChild("Plots")
     if plots then
-        local byName = plots:FindFirstChild(LocalPlayer.Name)
+        local byName = plots:FindFirstChild(player().Name)
         if byName then
             plotCache = byName
             return plotCache
@@ -1538,7 +1575,7 @@ end
 function M.getOtherPlayers()
     local out = {}
     for _, p in ipairs(Players:GetPlayers()) do
-        if p ~= LocalPlayer then
+        if p ~= player() then
             table.insert(out, p)
         end
     end
@@ -2242,6 +2279,12 @@ local steps = {
         label = "Инициализация ядра",
         delay = 0.35,
         fn = function()
+            local Players = game:GetService("Players")
+            local Util = require("core.util")
+            -- Refresh cached LocalPlayer in case the executor loaded us early.
+            if not Util.LocalPlayer or not Util.LocalPlayer.Parent then
+                Util.LocalPlayer = Players.LocalPlayer
+            end
             Net.init()
             Combat.init()
         end,
@@ -3623,7 +3666,21 @@ local function worker(ctx, alive)
             local origin = root and root.Position or Vector3.new(0, 0, 0)
             local affordable = ctx.get("affordable_only") ~= false
             local target, bestDist = nil, range
+            local seen = {}
+            local candidates = {}
             for _, b in ipairs(Net.getBlocks()) do
+                if b.Parent then
+                    seen[b] = true
+                    table.insert(candidates, b)
+                end
+            end
+            for _, b in ipairs(Net.getPlotBlocks()) do
+                if b.Parent and not seen[b] then
+                    seen[b] = true
+                    table.insert(candidates, b)
+                end
+            end
+            for _, b in ipairs(candidates) do
                 if b.Parent and b:GetAttribute("Broken") == true then
                     local ok = true
                     if affordable then
