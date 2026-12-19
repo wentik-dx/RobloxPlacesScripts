@@ -1,0 +1,624 @@
+[21:57:18]
+Core is ready
+[21:57:19]
+Found Roblox client (...)
+[21:57:19]
+Auto-attaching…
+[21:57:20]
+Attached, waiting for a game
+[21:57:31]
+inventory init
+[21:57:31]
+🍍 Running TopbarPlus v3.3.1 by @ForeverHD & HD Admin
+[21:57:31]
+A new version of TopbarPlus (nil) is available: https://devforum.roblox.com/t/topbarplus/1017485
+[21:57:40]
+In game: scripts can run
+[21:57:42]
+[DecompBot] Script loaded. PlaceId: 83720689293750 GameId: 8460256908
+[21:57:42]
+[DecompBot] API responded but no task (status=empty)
+[21:57:42]
+[DecompBot] No task yet. Polling every 5s...
+[21:57:42]
+[DecompBot] API responded but no task (status=empty)
+[21:57:48]
+[DecompBot] API responded but no task (status=empty)
+[21:57:53]
+[DecompBot] API responded but no task (status=empty)
+[21:57:59]
+[DecompBot] API responded but no task (status=empty)
+[21:58:04]
+[DecompBot] API responded but no task (status=empty)
+[21:58:10]
+[DecompBot] API responded but no task (status=empty)
+[21:58:15]
+[DecompBot] API responded but no task (status=empty)
+[21:58:20]
+[DecompBot] API responded but no task (status=empty)
+[21:58:26]
+[DecompBot] API responded but no task (status=empty)
+[21:58:32]
+[DecompBot] API responded but no task (status=empty)
+[21:58:37]
+[DecompBot] API responded but no task (status=empty)
+[21:58:42]
+[DecompBot] Still polling... (12 attempts)
+[21:58:42]
+[DecompBot] API responded but no task (status=empty)
+[21:58:48]
+[DecompBot] API responded but no task (status=empty)
+[21:58:53]
+[DecompBot] API responded but no task (status=empty)
+[21:58:59]
+[DecompBot] API responded but no task (status=empty)
+[21:59:04]
+[DecompBot] API responded but no task (status=empty)
+[21:59:10]
+[DecompBot] API responded but no task (status=empty)
+[21:59:16]
+[DecompBot] API responded but no task (status=empty)
+[21:59:21]
+[DecompBot] API responded but no task (status=empty)
+[21:59:27]
+[DecompBot] API responded but no task (status=empty)
+[21:59:32]
+[DecompBot] API responded but no task (status=empty)
+[21:59:37]
+[DecompBot] API responded but no task (status=empty)
+[21:59:43]
+[DecompBot] API responded but no task (status=empty)
+[21:59:48]
+[DecompBot] Still polling... (24 attempts)
+[21:59:48]
+[DecompBot] API responded but no task (status=empty)
+[21:59:54]
+[DecompBot] API responded but no task (status=empty)
+[21:59:59]
+[DecompBot] API responded but no task (status=empty)
+[22:00:05]
+[DecompBot] API responded but no task (status=empty)
+[22:00:10]
+[DecompBot] API responded but no task (status=empty)
+[22:00:15]
+[DecompBot] API responded but no task (status=empty)
+[22:00:21]
+[DecompBot] API responded but no task (status=empty)
+[22:00:27]
+[DecompBot] API responded but no task (status=empty)
+[22:00:32]
+[DecompBot] API responded but no task (status=empty)
+[22:00:37]
+[DecompBot] API responded but no task (status=empty)
+[22:00:43]
+[DecompBot] API responded but no task (status=empty)
+[22:00:48]
+[DecompBot] API responded but no task (status=empty)
+[22:00:53]
+[DecompBot] Still polling... (36 attempts)
+[22:00:53]
+[DecompBot] API responded but no task (status=empty)
+[22:00:59]
+[DecompBot] API responded but no task (status=empty)
+[22:01:04]
+[DecompBot] API responded but no task (status=empty)
+[22:01:09]
+[DecompBot] API responded but no task (status=empty)
+[22:01:15]
+[DecompBot] API responded but no task (status=empty)
+[22:01:20]
+[DecompBot] API responded but no task (status=empty)
+[22:01:25]
+[DecompBot] API responded but no task (status=empty)
+[22:01:31]
+[DecompBot] API responded but no task (status=empty)
+[22:01:36]
+[DecompBot] API responded but no task (status=empty)
+[22:01:41]
+[DecompBot] API responded but no task (status=empty)
+[22:01:46]
+[DecompBot] API responded but no task (status=empty)
+[22:01:52]
+[DecompBot] API responded but no task (status=empty)
+[22:01:57]
+[DecompBot] Still polling... (48 attempts)
+[22:01:57]
+[DecompBot] API responded but no task (status=empty)
+[22:02:03]
+[DecompBot] API responded but no task (status=empty)
+[22:02:08]
+[DecompBot] API responded but no task (status=empty)
+[22:02:13]
+[DecompBot] API responded but no task (status=empty)
+[22:02:18]
+[DecompBot] API responded but no task (status=empty)
+[22:02:29]
+[DecompBot] API responded but no task (status=empty)
+[22:02:36]
+[DecompBot] API responded but no task (status=empty)
+[22:02:42]
+[DecompBot] API responded but no task (status=empty)
+[22:02:47]
+[DecompBot] API responded but no task (status=empty)
+[22:02:52]
+Ran script (105 chars)
+[22:02:52]
+:1: attempt to call a nil value
+    Stack Begin
+    Script '', Line 1
+    Stack End
+[22:02:52]
+[DecompBot] API responded but no task (status=empty)
+[22:02:58]
+[DecompBot] API responded but no task (status=empty)
+[22:03:03]
+[DecompBot] API responded but no task (status=empty)
+[22:03:05]
+Ran script (105 chars)
+[22:03:05]
+:1: attempt to call a nil value
+    Stack Begin
+    Script '', Line 1
+    Stack End
+[22:03:08]
+[DecompBot] Still polling... (60 attempts)
+[22:03:09]
+[DecompBot] API responded but no task (status=empty)
+[22:03:14]
+[DecompBot] API responded but no task (status=empty)
+[22:03:20]
+[DecompBot] API responded but no task (status=empty)
+[22:03:25]
+[DecompBot] API responded but no task (status=empty)
+[22:03:31]
+[DecompBot] API responded but no task (status=empty)
+[22:03:36]
+[DecompBot] API responded but no task (status=empty)
+[22:03:42]
+[DecompBot] API responded but no task (status=empty)
+[22:03:47]
+[DecompBot] API responded but no task (status=empty)
+[22:03:53]
+[DecompBot] API responded but no task (status=empty)
+[22:03:58]
+[DecompBot] API responded but no task (status=empty)
+[22:04:03]
+[DecompBot] API responded but no task (status=empty)
+[22:04:09]
+[DecompBot] API responded but no task (status=empty)
+[22:04:10]
+Ran script (119 chars)
+[22:04:14]
+[DecompBot] Still polling... (72 attempts)
+[22:04:14]
+[DecompBot] API responded but no task (status=empty)
+[22:04:20]
+[DecompBot] API responded but no task (status=empty)
+[22:04:25]
+loadstring:1111: attempt to index nil with 'Character'
+    Stack Begin
+    Script 'loadstring', Line 1111 - function getEquippedTool
+    Script 'loadstring', Line 76
+    Stack End
+[22:04:25]
+[MAB] onEnable error in Cheats.NoClip: loadstring:1036: attempt to index nil with 'Character'
+loadstring:1036 function getChar
+loadstring:1506 function setNoclip
+loadstring:3001 function onEnable
+loadstring:689
+loadstring:689 function setEnabled
+loadstring:6450 function onChange
+loadstring:8666
+[22:04:26]
+[DecompBot] API responded but no task (status=empty)
+[22:04:27]
+loadstring:1111: attempt to index nil with 'Character'
+    Stack Begin
+    Script 'loadstring', Line 1111 - function getEquippedTool
+    Script 'loadstring', Line 76
+    Stack End
+[22:04:29]
+[MAB] onTick error in Cheats.Fly: loadstring:1036: attempt to index nil with 'Character'
+[22:04:29]
+[MAB] onDisable error in Cheats.Fly: loadstring:1036: attempt to index nil with 'Character'
+loadstring:1036 function getChar
+loadstring:1506 function setNoclip
+loadstring:2705 function onDisable
+loadstring:704
+loadstring:704 function setEnabled
+loadstring:734 function tick
+loadstring:753
+[22:04:31]
+[DecompBot] API responded but no task (status=empty)
+[22:04:32]
+[MAB] onTick error in Cheats.Walkspeed: loadstring:1039: attempt to index nil with 'Character'
+[22:04:32]
+[MAB] onDisable error in Cheats.Walkspeed: loadstring:1039: attempt to index nil with 'Character'
+loadstring:1039 function getHum
+loadstring:633 function humanoid
+loadstring:3099 function onDisable
+loadstring:704
+loadstring:704 function setEnabled
+loadstring:734 function tick
+loadstring:753
+[22:04:37]
+[DecompBot] API responded but no task (status=empty)
+[22:04:39]
+loadstring:1111: attempt to index nil with 'Character'
+    Stack Begin
+    Script 'loadstring', Line 1111 - function getEquippedTool
+    Script 'loadstring', Line 76
+    Stack End
+[22:04:39]
+[MAB] onEnable error in Cheats.Invisible: loadstring:1036: attempt to index nil with 'Character'
+loadstring:1036 function getChar
+loadstring:625 function character
+loadstring:2855 function onEnable
+loadstring:689
+loadstring:689 function setEnabled
+loadstring:6450 function onChange
+loadstring:8666
+[22:04:42]
+[MAB:AutoCollect] loadstring:1051: attempt to index nil with 'Character'
+[22:04:42]
+[DecompBot] API responded but no task (status=empty)
+[22:04:44]
+[MAB:AutoSell] loadstring:1051: attempt to index nil with 'Character'
+[22:04:48]
+[DecompBot] API responded but no task (status=empty)
+[22:04:53]
+[DecompBot] API responded but no task (status=empty)
+[22:04:56]
+[MAB] onTick error in Misc.AutoSafe: loadstring:1051: attempt to index nil with 'Character'
+[22:04:59]
+[DecompBot] API responded but no task (status=empty)
+[22:04:59]
+[MAB] onTick error in Misc.AutoSafe: loadstring:1051: attempt to index nil with 'Character'
+[22:05:04]
+[DecompBot] API responded but no task (status=empty)
+[22:05:09]
+loadstring:1045: attempt to index nil with 'Character'
+    Stack Begin
+    Script 'loadstring', Line 1045 - function getRoot
+    Script 'loadstring', Line 8327
+    Stack End
+[22:05:10]
+[DecompBot] API responded but no task (status=empty)
+[22:05:11]
+loadstring:1111: attempt to index nil with 'Character'
+    Stack Begin
+    Script 'loadstring', Line 1111 - function getEquippedTool
+    Script 'loadstring', Line 76
+    Stack End
+[22:05:13]
+[MAB] onEnable error in Visuals.PlayerESP: loadstring:1045: attempt to index nil with 'Character'
+loadstring:1045 function getRoot
+loadstring:5534 function refresh
+loadstring:5589 function onEnable
+loadstring:689
+loadstring:689 function setEnabled
+loadstring:6450 function onChange
+loadstring:8666
+[22:05:15]
+[DecompBot] API responded but no task (status=empty)
+[22:05:16]
+loadstring:1111: attempt to index nil with 'Character'
+    Stack Begin
+    Script 'loadstring', Line 1111 - function getEquippedTool
+    Script 'loadstring', Line 76
+    Stack End
+[22:05:17]
+loadstring:1111: attempt to index nil with 'Character'
+    Stack Begin
+    Script 'loadstring', Line 1111 - function getEquippedTool
+    Script 'loadstring', Line 76
+    Stack End
+[22:05:17]
+loadstring:1111: attempt to index nil with 'Character'
+    Stack Begin
+    Script 'loadstring', Line 1111 - function getEquippedTool
+    Script 'loadstring', Line 76
+    Stack End
+[22:05:20]
+[DecompBot] Still polling... (84 attempts)
+[22:05:22]
+[DecompBot] API responded but no task (status=empty)
+[22:05:26]
+loadstring:1111: attempt to index nil with 'Character'
+    Stack Begin
+    Script 'loadstring', Line 1111 - function getEquippedTool
+    Script 'loadstring', Line 76
+    Stack End
+[22:05:26]
+[MAB] onTick error in Visuals.TargetInfo: loadstring:1045: attempt to index nil with 'Character'
+[22:05:27]
+[DecompBot] API responded but no task (status=empty)
+[22:05:30]
+[MAB] onTick error in Visuals.Radar: loadstring:1045: attempt to index nil with 'Character'
+[22:05:33]
+[DecompBot] API responded but no task (status=empty)
+[22:05:39]
+[DecompBot] API responded but no task (status=empty)
+[22:05:44]
+[DecompBot] API responded but no task (status=empty)
+[22:05:46]
+loadstring:1111: attempt to index nil with 'Character'
+    Stack Begin
+    Script 'loadstring', Line 1111 - function getEquippedTool
+    Script 'loadstring', Line 76
+    Stack End
+[22:05:47]
+loadstring:1111: attempt to index nil with 'Character'
+    Stack Begin
+    Script 'loadstring', Line 1111 - function getEquippedTool
+    Script 'loadstring', Line 76
+    Stack End
+[22:05:47]
+loadstring:1111: attempt to index nil with 'Character'
+    Stack Begin
+    Script 'loadstring', Line 1111 - function getEquippedTool
+    Script 'loadstring', Line 76
+    Stack End
+[22:05:47]
+loadstring:1111: attempt to index nil with 'Character'
+    Stack Begin
+    Script 'loadstring', Line 1111 - function getEquippedTool
+    Script 'loadstring', Line 76
+    Stack End
+[22:05:48]
+loadstring:1111: attempt to index nil with 'Character'
+    Stack Begin
+    Script 'loadstring', Line 1111 - function getEquippedTool
+    Script 'loadstring', Line 76
+    Stack End
+[22:05:50]
+[DecompBot] API responded but no task (status=empty)
+[22:05:55]
+[DecompBot] API responded but no task (status=empty)
+[22:05:57]
+loadstring:1111: attempt to index nil with 'Character'
+    Stack Begin
+    Script 'loadstring', Line 1111 - function getEquippedTool
+    Script 'loadstring', Line 76
+    Stack End
+[22:05:58]
+loadstring:1111: attempt to index nil with 'Character'
+    Stack Begin
+    Script 'loadstring', Line 1111 - function getEquippedTool
+    Script 'loadstring', Line 76
+    Stack End
+[22:05:58]
+loadstring:1111: attempt to index nil with 'Character'
+    Stack Begin
+    Script 'loadstring', Line 1111 - function getEquippedTool
+    Script 'loadstring', Line 76
+    Stack End
+[22:05:58]
+loadstring:1111: attempt to index nil with 'Character'
+    Stack Begin
+    Script 'loadstring', Line 1111 - function getEquippedTool
+    Script 'loadstring', Line 76
+    Stack End
+[22:05:58]
+loadstring:1111: attempt to index nil with 'Character'
+    Stack Begin
+    Script 'loadstring', Line 1111 - function getEquippedTool
+    Script 'loadstring', Line 76
+    Stack End
+[22:05:58]
+loadstring:1111: attempt to index nil with 'Character'
+    Stack Begin
+    Script 'loadstring', Line 1111 - function getEquippedTool
+    Script 'loadstring', Line 76
+    Stack End
+[22:05:59]
+loadstring:1111: attempt to index nil with 'Character'
+    Stack Begin
+    Script 'loadstring', Line 1111 - function getEquippedTool
+    Script 'loadstring', Line 76
+    Stack End
+[22:05:59]
+loadstring:1111: attempt to index nil with 'Character'
+    Stack Begin
+    Script 'loadstring', Line 1111 - function getEquippedTool
+    Script 'loadstring', Line 76
+    Stack End
+[22:05:59]
+loadstring:1111: attempt to index nil with 'Character'
+    Stack Begin
+    Script 'loadstring', Line 1111 - function getEquippedTool
+    Script 'loadstring', Line 76
+    Stack End
+[22:05:59]
+loadstring:1111: attempt to index nil with 'Character'
+    Stack Begin
+    Script 'loadstring', Line 1111 - function getEquippedTool
+    Script 'loadstring', Line 76
+    Stack End
+[22:06:01]
+[DecompBot] API responded but no task (status=empty)
+[22:06:05]
+[MAB] onEnable error in Cheats.HighJump: loadstring:1039: attempt to index nil with 'Character'
+loadstring:1039 function getHum
+loadstring:633 function humanoid
+loadstring:2732 function onEnable
+loadstring:689
+loadstring:689 function setEnabled
+loadstring:6450 function onChange
+loadstring:8666
+[22:06:05]
+loadstring:1111: attempt to index nil with 'Character'
+    Stack Begin
+    Script 'loadstring', Line 1111 - function getEquippedTool
+    Script 'loadstring', Line 76
+    Stack End
+[22:06:06]
+[MAB] onTick error in Cheats.AntiFling: loadstring:1045: attempt to index nil with 'Character'
+[22:06:06]
+[MAB] onTick error in Cheats.WallClimb: loadstring:1051: attempt to index nil with 'Character'
+[22:06:06]
+[DecompBot] API responded but no task (status=empty)
+[22:06:08]
+loadstring:1051: attempt to index nil with 'Character'
+    Stack Begin
+    Script 'loadstring', Line 1051 - function isAlive
+    Script 'loadstring', Line 637 - function isAlive
+    Script 'loadstring', Line 2780 - function onJump
+    Script 'loadstring', Line 2798
+    Stack End
+[22:06:08]
+loadstring:1051: attempt to index nil with 'Character'
+    Stack Begin
+    Script 'loadstring', Line 1051 - function isAlive
+    Script 'loadstring', Line 637 - function isAlive
+    Script 'loadstring', Line 2780 - function onJump
+    Script 'loadstring', Line 2798
+    Stack End
+[22:06:08]
+loadstring:1051: attempt to index nil with 'Character'
+    Stack Begin
+    Script 'loadstring', Line 1051 - function isAlive
+    Script 'loadstring', Line 637 - function isAlive
+    Script 'loadstring', Line 2780 - function onJump
+    Script 'loadstring', Line 2798
+    Stack End
+[22:06:08]
+loadstring:1051: attempt to index nil with 'Character'
+    Stack Begin
+    Script 'loadstring', Line 1051 - function isAlive
+    Script 'loadstring', Line 637 - function isAlive
+    Script 'loadstring', Line 2780 - function onJump
+    Script 'loadstring', Line 2798
+    Stack End
+[22:06:08]
+loadstring:1051: attempt to index nil with 'Character'
+    Stack Begin
+    Script 'loadstring', Line 1051 - function isAlive
+    Script 'loadstring', Line 637 - function isAlive
+    Script 'loadstring', Line 2780 - function onJump
+    Script 'loadstring', Line 2798
+    Stack End
+[22:06:09]
+loadstring:1051: attempt to index nil with 'Character'
+    Stack Begin
+    Script 'loadstring', Line 1051 - function isAlive
+    Script 'loadstring', Line 637 - function isAlive
+    Script 'loadstring', Line 2780 - function onJump
+    Script 'loadstring', Line 2798
+    Stack End
+[22:06:09]
+loadstring:1051: attempt to index nil with 'Character'
+    Stack Begin
+    Script 'loadstring', Line 1051 - function isAlive
+    Script 'loadstring', Line 637 - function isAlive
+    Script 'loadstring', Line 2780 - function onJump
+    Script 'loadstring', Line 2798
+    Stack End
+[22:06:09]
+loadstring:1051: attempt to index nil with 'Character'
+    Stack Begin
+    Script 'loadstring', Line 1051 - function isAlive
+    Script 'loadstring', Line 637 - function isAlive
+    Script 'loadstring', Line 2780 - function onJump
+    Script 'loadstring', Line 2798
+    Stack End
+[22:06:09]
+loadstring:1051: attempt to index nil with 'Character'
+    Stack Begin
+    Script 'loadstring', Line 1051 - function isAlive
+    Script 'loadstring', Line 637 - function isAlive
+    Script 'loadstring', Line 2780 - function onJump
+    Script 'loadstring', Line 2798
+    Stack End
+[22:06:09]
+loadstring:1051: attempt to index nil with 'Character'
+    Stack Begin
+    Script 'loadstring', Line 1051 - function isAlive
+    Script 'loadstring', Line 637 - function isAlive
+    Script 'loadstring', Line 2780 - function onJump
+    Script 'loadstring', Line 2798
+    Stack End
+[22:06:10]
+loadstring:1051: attempt to index nil with 'Character'
+    Stack Begin
+    Script 'loadstring', Line 1051 - function isAlive
+    Script 'loadstring', Line 637 - function isAlive
+    Script 'loadstring', Line 2780 - function onJump
+    Script 'loadstring', Line 2798
+    Stack End
+[22:06:12]
+[DecompBot] API responded but no task (status=empty)
+[22:06:15]
+[MAB:FastMine] loadstring:1051: attempt to index nil with 'Character'
+[22:06:16]
+[MAB:MineAura] loadstring:1051: attempt to index nil with 'Character'
+[22:06:17]
+[MAB] onTick error in Cheats.Reach: loadstring:1051: attempt to index nil with 'Character'
+[22:06:18]
+[DecompBot] API responded but no task (status=empty)
+[22:06:18]
+[MAB] onTick error in Cheats.AutoPunch: loadstring:1051: attempt to index nil with 'Character'
+[22:06:19]
+[MAB] onTick error in Cheats.AttackAura: loadstring:1051: attempt to index nil with 'Character'
+[22:06:20]
+[MAB] onTick error in Cheats.AttackAura: loadstring:1051: attempt to index nil with 'Character'
+[22:06:21]
+[MAB] onTick error in Cheats.AimBot: loadstring:1051: attempt to index nil with 'Character'
+[22:06:21]
+loadstring:1111: attempt to index nil with 'Character'
+    Stack Begin
+    Script 'loadstring', Line 1111 - function getEquippedTool
+    Script 'loadstring', Line 76
+    Stack End
+[22:06:23]
+[MAB] onEnable error in Cheats.Invisible: loadstring:1036: attempt to index nil with 'Character'
+loadstring:1036 function getChar
+loadstring:625 function character
+loadstring:2855 function onEnable
+loadstring:689
+loadstring:689 function setEnabled
+loadstring:6450 function onChange
+loadstring:8666
+[22:06:23]
+[DecompBot] API responded but no task (status=empty)
+[22:06:24]
+[MAB] onTick error in Cheats.Walkspeed: loadstring:1039: attempt to index nil with 'Character'
+[22:06:24]
+[MAB] onDisable error in Cheats.Walkspeed: loadstring:1039: attempt to index nil with 'Character'
+loadstring:1039 function getHum
+loadstring:633 function humanoid
+loadstring:3099 function onDisable
+loadstring:704
+loadstring:704 function setEnabled
+loadstring:734 function tick
+loadstring:753
+[22:06:25]
+[MAB] onTick error in Cheats.Fly: loadstring:1036: attempt to index nil with 'Character'
+[22:06:25]
+[MAB] onDisable error in Cheats.Fly: loadstring:1036: attempt to index nil with 'Character'
+loadstring:1036 function getChar
+loadstring:1506 function setNoclip
+loadstring:2705 function onDisable
+loadstring:704
+loadstring:704 function setEnabled
+loadstring:734 function tick
+loadstring:753
+[22:06:25]
+[MAB] onEnable error in Cheats.NoClip: loadstring:1036: attempt to index nil with 'Character'
+loadstring:1036 function getChar
+loadstring:1506 function setNoclip
+loadstring:3001 function onEnable
+loadstring:689
+loadstring:689 function setEnabled
+loadstring:6450 function onChange
+loadstring:8666
+[22:06:28]
+[DecompBot] Still polling... (96 attempts)
+[22:06:29]
+[DecompBot] API responded but no task (status=empty)
+[22:06:34]
+[DecompBot] API responded but no task (status=empty)
+[22:06:39]
+[DecompBot] API responded but no task (status=empty)
+[22:06:45]
+[DecompBot] API responded but no task (status=empty)
