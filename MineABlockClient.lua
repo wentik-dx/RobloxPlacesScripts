@@ -25011,14 +25011,15 @@ function M.buildColorPanel(parent, anchor, opts)
     end
 
     local hSlider, sSlider, vSlider, speedSlider, hexBox
+    local hSliderApi, sSliderApi, vSliderApi
 
     local function syncFromColor(c)
         local h, s, v = c:ToHSV()
         curH, curS, curV = h, s, v
         updating = true
-        if hSlider then hSlider.set(h * 360, true) end
-        if sSlider then sSlider.set(s * 100, true) end
-        if vSlider then vSlider.set(v * 100, true) end
+        if hSliderApi then hSliderApi.set(h * 360, true) end
+        if sSliderApi then sSliderApi.set(s * 100, true) end
+        if vSliderApi then vSliderApi.set(v * 100, true) end
         updating = false
         if hexBox and not hexFocused then hexBox.Text = colorHex(c) end
     end
@@ -25031,7 +25032,7 @@ function M.buildColorPanel(parent, anchor, opts)
         if emit and not updating then refresh(true, true) end
     end
 
-    hSlider = M.slider(pal, {
+    hSlider, hSliderApi = M.slider(pal, {
         name = "Оттенок",
         min = 0, max = 360, step = 1,
         value = curH * 360,
@@ -25046,7 +25047,7 @@ function M.buildColorPanel(parent, anchor, opts)
     hSlider.Size = UDim2.fromOffset(W - 24, 34)
     hSlider.ZIndex = 3
 
-    sSlider = M.slider(pal, {
+    sSlider, sSliderApi = M.slider(pal, {
         name = "Насыщенность",
         min = 0, max = 100, step = 1,
         value = curS * 100,
@@ -25061,7 +25062,7 @@ function M.buildColorPanel(parent, anchor, opts)
     sSlider.Size = UDim2.fromOffset(W - 24, 34)
     sSlider.ZIndex = 3
 
-    vSlider = M.slider(pal, {
+    vSlider, vSliderApi = M.slider(pal, {
         name = "Яркость",
         min = 0, max = 100, step = 1,
         value = curV * 100,
@@ -25113,9 +25114,9 @@ function M.buildColorPanel(parent, anchor, opts)
         local h, s, v = c:ToHSV()
         curH, curS, curV = h, s, v
         updating = true
-        hSlider.set(h * 360, true)
-        sSlider.set(s * 100, true)
-        vSlider.set(v * 100, true)
+        hSliderApi.set(h * 360, true)
+        sSliderApi.set(s * 100, true)
+        vSliderApi.set(v * 100, true)
         updating = false
         refresh(true, true)
     end)
