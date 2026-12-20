@@ -1813,20 +1813,28 @@ function Movement:_sprintPolicy(moving, now)
         local bias = tonumber(self.settings.SprintBias) or tonumber(Settings.SprintBias)
             or (type(Bot.Coef) == "function" and tonumber(Bot.Coef("sprintBias"))) or 1
         if bias <= 0 then bias = 1 end
-        local threshold = (tonumber(self.settings.LongSprintDistance) or 40) / bias
-        requested = self.options.mode == "flee" or self.options.mode == "chase"
-            or distance > threshold
-            or (moving and self.sense.role ~= "Killer" and bias >= 1.2 and distance > 8)
+        local threshold = (tonumber(self.settings.LongSprintDistance) or 40) / math.max(bias, 0.25)
+        local danger = (tonumber(self.sense.killerDistance) or math.huge) < (tonumber(self.settings.DetectionDistance) or 62)
+        requested = self.options.mode == "flee" or self.options.mode == "chase" or self.options.mode == "travel"
+            or distance > math.max(6, threshold)
+            or (moving and danger)
+            or (moving and role == "Killer" and distance > 8)
+            or (moving and distance > 8)
     end
+    if requested == nil then requested = moving end
     local value, maximum = self:GetStamina()
-    if not value then self:_setSprint(false); return end
+    if not value then
+        if moving and requested ~= false and not self.sense.noSprint then self:_setSprint(true) else self:_setSprint(false) end
+        return
+    end
     maximum = math.max(1, tonumber(maximum) or 100)
     local reserve, resume = self:_reservePolicy()
     local loss = sprint and tonumber(sprint.StaminaLoss) or 10
     local stopAt = math.min(maximum - 0.5, reserve + math.max(1.5, loss * 0.18))
     if role == "Killer" and value <= stopAt then self.recovering = true end
     if self.recovering and value >= resume then self.recovering = false end
-    if self.sense.noSprint or not moving or not requested or (sprint and (not sprint.CanSprint or not sprint.BindsEnabled)) then
+    local blockedByGame = sprint and sprint.CanSprint == false and sprint.BindsEnabled == false
+    if self.sense.noSprint or not moving or requested == false or blockedByGame then
         self:_setSprint(false)
         return
     end
@@ -4410,9 +4418,11 @@ function Ability:Update(sense)
         end
     else
         if name == "Noob" or name == "!NoobTheWorld" then
-            acted = (fleeing and distance > 15 and distance < 65 and use("BloxyCola", nil, nil, 35))
-                or (fleeing and hp < 0.55 and distance < 15 and use("SlateskinPotion", nil, nil, 35))
-                or (fleeing and distance > 30 and use("Ghostburger", nil, nil, 30))
+            local colaOk = fleeing and distance > 15 and distance < 55 and (sense.underAttack or sense.incomingAttack or sense.damaged or distance < 35)
+            if Settings and Settings.NoWaste == false then colaOk = fleeing and distance > 15 and distance < 65 end
+            acted = (colaOk and use("BloxyCola", nil, nil, 35))
+                or (fleeing and hp < 0.45 and distance < 18 and use("SlateskinPotion", nil, nil, 35))
+                or (fleeing and hp < 0.7 and distance > 25 and distance < 60 and use("Ghostburger", nil, nil, 30))
                 or (name == "!NoobTheWorld" and fleeing and distance < 25 and use("Timestop", nil, nil, 20))
         elseif name == "Shedletsky" then
             acted = attack("Slash", 10.5) or (safe and hp < 0.72 and use("FriedChicken", nil, nil, 60))
@@ -6595,21 +6605,33 @@ local function createItems(ctx)
         local actorName = sense.actor and sense.actor.ActorName or sense.character.Name
         local ratio = sense.humanoid.Health / math.max(1, sense.humanoid.MaxHealth)
         local medkit = owned.Medkit
-        if medkit and actorName ~= "Veeronica" and not sense.fleeing and ratio <= 0.8
+        local minHealHp = tonumber(settings.MinHealHP) or 0.45
+        if settings.NoWaste == false then minHealHp = 0.8 end
+        if medkit and actorName ~= "Veeronica" and not sense.fleeing and ratio <= minHealHp
             and (tonumber(sense.killerDistance) or math.huge) >= 65 and now() >= itemRetry.Medkit then
-            approach = nil
-            releaseFocus()
-            return {kind = "use", itemKind = "Medkit", target = medkit, holdMovement = true,
-                windup = tonumber(configs.Medkit.HealTime) or 7, status = "Using medkit"}
+            if not (Bot.Imba and type(Bot.Imba.ShouldUseHeal) == "function") or select(1, Bot.Imba:ShouldUseHeal({hp=ratio,danger=sense.underAttack or sense.incomingAttack or sense.damaged,sense=sense})) ~= false then
+                approach = nil
+                releaseFocus()
+                return {kind = "use", itemKind = "Medkit", target = medkit, holdMovement = true,
+                    windup = tonumber(configs.Medkit.HealTime) or 7, status = "Using medkit"}
+            end
         end
         local cola = owned.BloxyCola
         local killerDistance = tonumber(sense.killerDistance) or math.huge
-        if cola and killerDistance >= 45 and killerDistance <= 100 and now() >= itemRetry.BloxyCola
-            and (sense.fleeing or options.wantSpeed == true) then
-            approach = nil
-            releaseFocus()
-            return {kind = "use", itemKind = "BloxyCola", target = cola, holdMovement = false,
-                windup = tonumber(configs.BloxyCola.DrinkTime) or 4, status = "Drinking Bloxy Cola"}
+        local colaNeed = sense.fleeing == true and killerDistance >= 18 and killerDistance <= 70 and (sense.underAttack or sense.incomingAttack or sense.damaged or killerDistance < 45)
+        if settings.NoWaste == false then colaNeed = (sense.fleeing or options.wantSpeed == true) and killerDistance >= 45 and killerDistance <= 100 end
+        if cola and colaNeed and now() >= itemRetry.BloxyCola then
+            local allow = true
+            if Bot.Imba and type(Bot.Imba.ShouldUseItem) == "function" then
+                local okA, why = Bot.Imba:ShouldUseItem("BloxyCola", {hp=ratio,danger=sense.underAttack or sense.incomingAttack or sense.damaged,sense=sense})
+                allow = okA ~= false
+            end
+            if allow then
+                approach = nil
+                releaseFocus()
+                return {kind = "use", itemKind = "BloxyCola", target = cola, holdMovement = false,
+                    windup = tonumber(configs.BloxyCola.DrinkTime) or 4, status = "Drinking Bloxy Cola"}
+            end
         end
         refresh()
         local needGear = options.needGear == true and gears() < 1
