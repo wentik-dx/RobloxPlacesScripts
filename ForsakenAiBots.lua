@@ -94,7 +94,20 @@ local Settings = {
     ItemReserve = 1,
     ReactionScale = 1.0,
     DashboardEnabled = true,
-    StartupMenuEnabled = true,
+    StartupMenuEnabled = false,
+    SkipIntroIdle = true,
+    ConserveStamina = true,
+    SprintMinDistance = 18,
+    HelpAllies = true,
+    HelpRange = 90,
+    GeneratorRepair = true,
+    AvoidPoisonTables = true,
+    AutoAbilities = true,
+    AutoItems = true,
+    SmartDodge = true,
+    OverlayPoisons = true,
+    OverlayAllies = true,
+    DebugOverlay = false,
 }
 Bot.Settings = Settings
 local connections = {}
@@ -13290,6 +13303,24 @@ local function think()
             return
         end
     end
+    -- Intro/cutscene gate (item 10)
+    local introCutscene, introWhy = false, nil
+    if Bot.Imba and type(Bot.Imba.IsIntroCutscene) == "function" then
+        local okI, a, b = pcall(Bot.Imba.IsIntroCutscene, Bot.Imba, s)
+        if okI then introCutscene, introWhy = a == true, b else introCutscene = false end
+    end
+    s.introCutscene = introCutscene == true
+    if s.introCutscene then
+        cancelSearch()
+        cancelObjectives()
+        safely(Bot.Items, "Cancel")
+        safely(Bot.Ability, "Reset")
+        if movement.SetEvasion then movement:SetEvasion(nil) end
+        movement:Stop()
+        Bot.State = "WAITING CUTSCENE"
+        movement:Update(0.15, s)
+        return
+    end
     if not (Settings.LobbyIdle == true and s.role == "Lobby") then
         if Bot.Progression and Bot.Progression.Observe then Bot.Progression:Observe(s) end
     end
@@ -13338,6 +13369,19 @@ local function think()
     if Bot.Imba and type(Bot.Imba.OnThink) == "function" then pcall(Bot.Imba.OnThink, Bot.Imba, Bot, s) end
     local worldPolicy = Bot.World and Bot.World:Update(s, Bot.Ability) or {}
     s.hazards, s.noSprint, s.quietAbilities = worldPolicy.hazards or {}, worldPolicy.noSprint, worldPolicy.quietAbilities
+    -- Inject poisoned map hazards (items 1/4)
+    if Bot.Imba and type(Bot.Imba.ScanHazards) == "function" then
+        local okH, hs = pcall(Bot.Imba.ScanHazards, Bot.Imba, false)
+        if okH and type(hs) == "table" and type(hs.poisonedParts) == "table" then
+            s.poisonHazards = hs.poisonedParts
+            s.hasPoisonHazards = hs.hasPoison == true
+            s.hazardList = s.hazardList or {}
+            for _,part in ipairs(hs.poisonedParts) do
+                s.hazards[part] = {kind = "poison", damage = 1, expires = math.huge, source = part}
+                table.insert(s.hazardList, part)
+            end
+        end
+    end
     local worldIntent = worldPolicy.intent
     local evasion = Bot.Combat and Bot.Combat:Update(s, Bot.Ability)
     s.evading = evasion ~= nil
@@ -13534,10 +13578,21 @@ local function think()
             local generators = Bot.Generators
             if Settings.Items == false then safely(Bot.Items, "Cancel") end
             local itemIntent
+            local needGen = Settings.GeneratorRepair ~= false and Settings.Objectives and generators and generators.Available
+            local dangerNow = s.underAttack or s.incomingAttack or s.damaged or (tonumber(s.killerDistance) or math.huge) < 45
             if Settings.Items ~= false and Bot.Items and not evasion
                 and not (generators and generators.IsBusy and generators:IsBusy()) then
+                -- don't waste time looting when generator needs doing and we're safe
+                local wantSpeed = dangerNow or not needGen
                 itemIntent = Bot.Items:GetIntent(s, {needGear = Settings.Objectives and generators
-                    and generators.NeedsGear and generators:NeedsGear(), wantSpeed = true})
+                    and generators.NeedsGear and generators:NeedsGear(), wantSpeed = wantSpeed})
+                if itemIntent and not dangerNow and needGen and itemIntent.kind ~= "use" then
+                    -- keep only medkit/heal when low; skip random pickup for speed
+                    local lowHp = s.humanoid and s.humanoid.Health / math.max(1, s.humanoid.MaxHealth) < (tonumber(Settings.MinHealHP) or 0.45)
+                    if not (lowHp and itemIntent.itemKind == "Medkit") then
+                        itemIntent = nil
+                    end
+                end
             end
             if itemIntent then
                 cancelObjectives()
@@ -14116,7 +14171,7 @@ do
             if not inst or not inst:IsA("BasePart") then return end
             if seen[inst] then return end
             seen[inst] = true
-            st.count += 1
+            st.count = st.count + 1
             st.hasPoison = true
             table.insert(st.poisonedParts, inst)
             st.names[inst.Name] = why or inst.Name
@@ -14178,11 +14233,37 @@ do
         return false
     end
 
-    -- Dashboard overlay
-    local dashGui, dashLabel
+    -- Dashboard overlay (draggable + extra info)
+    local dashGui, dashLabel, dashFrame
+    local function makeDraggable(guiObj, handle)
+        handle = handle or guiObj
+        local dragging, dragInput, dragStart, startPos
+        handle.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                dragging = true
+                dragStart = input.Position
+                startPos = guiObj.Position
+                input.Changed:Connect(function()
+                    if input.UserInputState == Enum.UserInputState.End then dragging = false end
+                end)
+            end
+        end)
+        handle.InputChanged:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+                dragInput = input
+            end
+        end)
+        UserInputService.InputChanged:Connect(function(input)
+            if input == dragInput and dragging and startPos then
+                local delta = input.Position - dragStart
+                guiObj.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+            end
+        end)
+    end
+
     function Imba:DestroyDashboard()
         if dashGui then pcall(function() dashGui:Destroy() end) end
-        dashGui, dashLabel = nil, nil
+        dashGui, dashLabel, dashFrame = nil, nil, nil
     end
     function Imba:UpdateDashboard(ctx)
         ctx = ctx or self:Ctx()
@@ -14198,29 +14279,43 @@ do
             dashGui.ResetOnSpawn = false
             dashGui.IgnoreGuiInset = true
             dashGui.DisplayOrder = 60
-            local frame = Instance.new("Frame")
-            frame.Name = "Panel"
-            frame.AnchorPoint = Vector2.new(0, 1)
-            frame.Position = UDim2.new(0, 14, 1, -14)
-            frame.Size = UDim2.new(0, 370, 0, 136)
-            frame.BackgroundColor3 = Color3.fromRGB(14,14,18)
-            frame.BackgroundTransparency = 0.22
-            frame.BorderSizePixel = 0
-            frame.Parent = dashGui
-            Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 10)
-            local stroke = Instance.new("UIStroke", frame); stroke.Color = Color3.fromRGB(120,90,255); stroke.Transparency = 0.35
+            dashFrame = Instance.new("Frame")
+            dashFrame.Name = "Panel"
+            dashFrame.AnchorPoint = Vector2.new(0, 1)
+            dashFrame.Position = UDim2.new(0, 14, 1, -14)
+            dashFrame.Size = UDim2.new(0, 430, 0, 180)
+            dashFrame.BackgroundColor3 = Color3.fromRGB(14,14,18)
+            dashFrame.BackgroundTransparency = 0.18
+            dashFrame.BorderSizePixel = 0
+            dashFrame.Active = true
+            dashFrame.Parent = dashGui
+            Instance.new("UICorner", dashFrame).CornerRadius = UDim.new(0, 10)
+            local stroke = Instance.new("UIStroke", dashFrame); stroke.Color = Color3.fromRGB(120,90,255); stroke.Transparency = 0.35
+            local title = Instance.new("TextLabel")
+            title.Name = "Title"
+            title.BackgroundTransparency = 1
+            title.Position = UDim2.new(0, 10, 0, 6)
+            title.Size = UDim2.new(1, -20, 0, 18)
+            title.Font = Enum.Font.GothamBold
+            title.TextSize = 13
+            title.TextXAlignment = Enum.TextXAlignment.Left
+            title.TextColor3 = Color3.fromRGB(200,180,255)
+            title.Text = "Forsakened AI Bots  (drag me)"
+            title.Parent = dashFrame
             dashLabel = Instance.new("TextLabel")
             dashLabel.Name = "Text"
             dashLabel.BackgroundTransparency = 1
-            dashLabel.Position = UDim2.new(0, 10, 0, 8)
-            dashLabel.Size = UDim2.new(1, -20, 1, -16)
+            dashLabel.Position = UDim2.new(0, 10, 0, 26)
+            dashLabel.Size = UDim2.new(1, -20, 1, -32)
             dashLabel.Font = Enum.Font.Code
-            dashLabel.TextSize = 14
+            dashLabel.TextSize = 13
             dashLabel.TextXAlignment = Enum.TextXAlignment.Left
             dashLabel.TextYAlignment = Enum.TextYAlignment.Top
             dashLabel.TextColor3 = Color3.fromRGB(235,235,245)
             dashLabel.TextWrapped = true
-            dashLabel.Parent = frame
+            dashLabel.Parent = dashFrame
+            makeDraggable(dashFrame, dashFrame)
+            makeDraggable(dashFrame, title)
             dashGui.Parent = pg
         end
         dashGui.Enabled = true
@@ -14234,90 +14329,104 @@ do
         elseif targetModel then target = tostring(targetModel.Name)
         elseif generatorModel then target = "GEN " .. tostring(generatorModel.Name)
         end
-        local text = string.format("Forsakened AI Bots [%s/%s]\nHP:%d/%d STAM:%d/%d ROLE:%s\nSTATE:%s\nTARGET:%s\nTHINK:%s",
-            tostring(Settings.Difficulty or "bro"), tostring(Settings.Preset or "default"),
-            hp, maxHp, stam, maxStam, tostring(ctx.role or "—"),
-            tostring(Bot.State or "—"), target, tostring(self.State.thinks or Bot.State or "—"))
+        local hazards = (Settings.OverlayPoisons ~= false) and self:ScanHazards(false) or {hasPoison=false,count=0}
+        local poisonText = hazards.hasPoison and ("YES ("..tostring(hazards.count).." parts)") or "no"
+        local introText = ctx.introCutscene and ("YES "..tostring(ctx.introWhy or "")) or "no"
+        local extra = ""
+        if Bot.Ultra and Bot.Ultra.GetRuntimeRule then
+            local r = Bot.Ultra.GetRuntimeRule((tonumber(ctx.sense and ctx.sense.killerDistance) or 999))
+            if r then extra = string.format(" DODGE:%s", tostring(r.dodge)) end
+        end
+        local allies = 0
+        if Settings.OverlayAllies ~= false then
+            local players = game:GetService("Players")
+            for _,pl in ipairs(players:GetPlayers()) do
+                if pl ~= LocalPlayer and pl.Character and pl.Character:FindFirstChildOfClass("Humanoid") then
+                    local h = pl.Character:FindFirstChildOfClass("Humanoid")
+                    if h.Health > 0 then allies = allies + 1 end
+                end
+            end
+        end
+        local gen = generatorModel and generatorModel.Name or "none"
+        local text = string.format("HP:%d/%d  STAM:%d/%d  ROLE:%s  SAVE:%s%s\nSTATE:%s\nTARGET:%s\nTHINK:%s\nPOISON TABLES/MAP:%s  INTRO:%s  ALLIES:%d  GEN:%s\nLANG:%s  DIFF:%s  PRESET:%s  HELP:%s  ABIL:%s",
+            hp, maxHp, stam, maxStam, tostring(ctx.role or "N/A"), Settings.NoWaste and "ON" or "OFF", extra,
+            tostring(Bot.State or "N/A"), target, tostring(self.State.thinks or Bot.State or "N/A"),
+            poisonText, introText, allies, tostring(gen),
+            tostring(Settings.Language or "en"), tostring(Settings.Difficulty or "bro"), tostring(Settings.Preset or "default"),
+            Settings.HelpAllies and "ON" or "OFF", Settings.AutoAbilities and "ON" or "OFF")
         if text ~= self.State.lastDash then
             dashLabel.Text = text
             self.State.lastDash = text
         end
     end
 
-    -- Startup menu
-    local menuGui
+    -- Startup menu removed (integrated into main UI / quick panel) (item 6)
+    local quickGui
     function Imba:CloseMenu()
-        if menuGui then pcall(function() menuGui:Destroy() end) end
-        menuGui = nil
         self.State.started = true
+        if quickGui then pcall(function() quickGui:Destroy() end) end
+        quickGui = nil
     end
     function Imba:ShowMenu()
-        if menuGui or self.State.started or Settings.StartupMenuEnabled == false then return end
+        if self.State.started or Settings.StartupMenuEnabled == false then
+            self.State.started = true
+            return
+        end
+        -- integrated quick panel (non-blocking)
         local pg = LocalPlayer and LocalPlayer:FindFirstChildOfClass("PlayerGui")
         if not pg then return end
-        menuGui = Instance.new("ScreenGui")
-        menuGui.Name = "ForsakenedAIBotsMenu"
-        menuGui.ResetOnSpawn = false
-        menuGui.IgnoreGuiInset = true
-        menuGui.DisplayOrder = 100
-        local bg = Instance.new("Frame")
-        bg.Size = UDim2.fromScale(1,1)
-        bg.BackgroundColor3 = Color3.fromRGB(8,8,12)
-        bg.BackgroundTransparency = 0.25
-        bg.BorderSizePixel = 0
-        bg.Parent = menuGui
+        if quickGui and quickGui.Parent then return end
+        quickGui = Instance.new("ScreenGui")
+        quickGui.Name = "ForsakenedQuick"
+        quickGui.ResetOnSpawn = false
+        quickGui.IgnoreGuiInset = true
+        quickGui.DisplayOrder = 100
         local card = Instance.new("Frame")
-        card.AnchorPoint = Vector2.new(0.5,0.5)
-        card.Position = UDim2.fromScale(0.5,0.5)
-        card.Size = UDim2.new(0, 440, 0, 320)
+        card.AnchorPoint = Vector2.new(0.5,0)
+        card.Position = UDim2.new(0.5,0,0,20)
+        card.Size = UDim2.new(0, 520, 0, 86)
         card.BackgroundColor3 = Color3.fromRGB(20,20,28)
         card.BorderSizePixel = 0
-        card.Parent = bg
-        Instance.new("UICorner", card).CornerRadius = UDim.new(0,14)
-        local st = Instance.new("UIStroke", card); st.Color = Color3.fromRGB(120,90,255); st.Thickness=1.5
+        card.Active = true
+        card.Parent = quickGui
+        Instance.new("UICorner", card).CornerRadius = UDim.new(0,12)
+        local st = Instance.new("UIStroke", card); st.Color = Color3.fromRGB(120,90,255); st.Thickness=1.2
         local title = Instance.new("TextLabel")
-        title.BackgroundTransparency=1; title.Position=UDim2.new(0,20,0,16); title.Size=UDim2.new(1,-40,0,34)
-        title.Font=Enum.Font.GothamBold; title.TextSize=24; title.TextXAlignment=Enum.TextXAlignment.Left
-        title.TextColor3=Color3.fromRGB(245,245,255); title.Text="Forsakened AI Bots"; title.Parent=card
-        local sub = Instance.new("TextLabel")
-        sub.BackgroundTransparency=1; sub.Position=UDim2.new(0,20,0,52); sub.Size=UDim2.new(1,-40,0,20)
-        sub.Font=Enum.Font.Gotham; sub.TextSize=13; sub.TextXAlignment=Enum.TextXAlignment.Left
-        sub.TextColor3=Color3.fromRGB(170,170,190); sub.Text="by ItsWentik • F6/Start закрыть"; sub.Parent=card
+        title.BackgroundTransparency=1; title.Position=UDim2.new(0,12,0,8); title.Size=UDim2.new(1,-24,0,22)
+        title.Font=Enum.Font.GothamBold; title.TextSize=16; title.TextXAlignment=Enum.TextXAlignment.Left
+        title.TextColor3=Color3.fromRGB(245,245,255); title.Text="Forsakened AI Bots by ItsWentik"; title.Parent=card
         local info = Instance.new("TextLabel")
-        info.BackgroundTransparency=1; info.Position=UDim2.new(0,20,0,276); info.Size=UDim2.new(1,-40,0,36)
-        info.Font=Enum.Font.Code; info.TextSize=12; info.TextXAlignment=Enum.TextXAlignment.Left; info.TextYAlignment=Enum.TextYAlignment.Top
-        info.TextColor3=Color3.fromRGB(180,220,180); info.TextWrapped=true; info.Parent=card
+        info.BackgroundTransparency=1; info.Position=UDim2.new(0,12,0,30); info.Size=UDim2.new(1,-24,0,18)
+        info.Font=Enum.Font.Code; info.TextSize=12; info.TextXAlignment=Enum.TextXAlignment.Left
+        info.TextColor3=Color3.fromRGB(180,220,180); info.Parent=card
         local function refresh()
-            info.Text = string.format("Preset:%s Difficulty:%s Lang:%s Emotion:%s\nKontra:%s NoWaste:%s Dash:%s Bias:%.2f",
-                tostring(Settings.Preset), tostring(Settings.Difficulty), tostring(Settings.Language), tostring(Settings.EmotionMode),
-                Settings.KontraEnabled and "ON" or "OFF", Settings.NoWaste and "ON" or "OFF", Settings.DashboardEnabled and "ON" or "OFF", tonumber(Settings.SprintBias) or 1)
+            info.Text = string.format("Lang:%s Diff:%s Preset:%s NoWaste:%s PoisonAvoid:%s IntroIdle:%s",
+                tostring(Settings.Language), tostring(Settings.Difficulty), tostring(Settings.Preset),
+                Settings.NoWaste and "ON" or "OFF", Settings.AvoidPoisonTables and "ON" or "OFF", Settings.SkipIntroIdle and "ON" or "OFF")
         end
         local function mk(text,x,y,w,h,cb)
             local b=Instance.new("TextButton")
             b.Position=UDim2.new(0,x,0,y); b.Size=UDim2.new(0,w,0,h); b.BackgroundColor3=Color3.fromRGB(45,45,58)
-            b.BorderSizePixel=0; b.AutoButtonColor=true; b.Font=Enum.Font.GothamSemibold; b.TextSize=14
+            b.BorderSizePixel=0; b.AutoButtonColor=true; b.Font=Enum.Font.GothamSemibold; b.TextSize=12
             b.TextColor3=Color3.fromRGB(240,240,245); b.Text=text; b.Parent=card
             Instance.new("UICorner", b).CornerRadius=UDim.new(0,8)
             b.MouseButton1Click:Connect(function() pcall(cb); refresh() end)
             return b
         end
-        mk("Preset: Default",20,92,190,34,function() if type(Bot.ApplyPreset)=="function" then Bot.ApplyPreset("default") end end)
-        mk("Preset: Custom",220,92,200,34,function() if type(Bot.ApplyPreset)=="function" then Bot.ApplyPreset("custom") end end)
-        local diffs={"noob","bro","pro","ultra pro","unbeatable"}
-        for i,name in ipairs(diffs) do
-            local col=(i-1)%3; local row=math.floor((i-1)/3)
-            mk(name,20+col*133,136+row*40,123,32,function() Imba:ApplyDifficulty(name); Settings.Preset="custom" end)
-        end
-        mk("Lang RU/EN",20,220,130,32,function() Settings.Language = (Settings.Language=="ru") and "en" or "ru"; if type(Bot.Save)=="function" then Bot.Save() end end)
-        mk("Emotion",160,220,120,32,function() local order={normal="toxic",toxic="afk",afk="normal"} Settings.EmotionMode=order[Settings.EmotionMode] or "normal" end)
-        mk("Fix Sprint",290,220,130,32,function() if type(Bot.FixSprint)=="function" then Bot.FixSprint() end end)
-        local start=mk("START",20,228,400,40,function() self:CloseMenu() end)
-        start.BackgroundColor3 = Color3.fromRGB(80,70,180)
+        mk("RU/EN",12,54,70,24,function() Settings.Language = (Settings.Language=="ru") and "en" or "ru"; if type(Bot.Save)=="function" then Bot.Save() end end)
+        mk("Difficulty",88,54,84,24,function() local order={"noob","bro","pro","ultra pro","unbeatable"} local cur=tostring(Settings.Difficulty or "bro") local idx=1 for i,v in ipairs(order) do if v==cur then idx=i end end local n=order[(idx%#order)+1] if Bot.Imba and Bot.Imba.ApplyDifficulty then Bot.Imba:ApplyDifficulty(n) end Settings.Difficulty=n end)
+        mk("Preset",178,54,70,24,function() local n=(Settings.Preset=="default") and "custom" or "default"; if type(Bot.ApplyPreset)=="function" then Bot.ApplyPreset(n) else Settings.Preset=n end end)
+        mk("NoWaste",254,54,70,24,function() Settings.NoWaste = not Settings.NoWaste end)
+        mk("PoisonAvoid",330,54,90,24,function() Settings.AvoidPoisonTables = not Settings.AvoidPoisonTables end)
+        mk("Hide",426,54,82,24,function() Imba:CloseMenu() end)
         refresh()
-        menuGui.Parent = pg
-        bg.Active = true
-        task.delay(1.5, function() if bg and bg.Parent then bg.Active=false; card.Active=true end end)
-        task.delay(12, function() if menuGui and not self.State.started then self:CloseMenu() end end)
+        quickGui.Parent = pg
+        -- also open main UI if it exists
+        pcall(function()
+            if Bot.UI and Bot.UI.Open then Bot.UI.Open() end
+        end)
+        self.State.started = true
+        task.delay(8, function() if quickGui then pcall(function() quickGui:Destroy() end) quickGui=nil end end)
     end
 
     function Imba:OnThink(bot, sense)
@@ -14763,21 +14872,115 @@ do
             if Bot.Imba and Bot.Imba.State then
                 Bot.Imba.State.lastAbility = tostring(sense and sense.actor and sense.actor.ActorName or "none")
             end
+            -- during intro cutscene do nothing
+            if sense and sense.introCutscene then return false end
             return old(self, sense)
         end
         ab.__ultraWrapped = true
         slog("INFO", "Ability.Update wrapped")
     end
 
+    local function safeGoal(goal)
+        if not goal or not Bot.Imba or type(Bot.Imba.ScanHazards) ~= "function" then return goal end
+        local ok, hs = pcall(Bot.Imba.ScanHazards, Bot.Imba, false)
+        if not ok or type(hs) ~= "table" or not hs.hasPoison then return goal end
+        local best = goal
+        local bad, badPart
+        if type(Bot.Imba.PathIsDangerous) == "function" then
+            local root = LocalPlayer and LocalPlayer.Character and (LocalPlayer.Character:FindFirstChild("HumanoidRootPart") or LocalPlayer.Character:FindFirstChild("HumanoidRootPart"))
+            local fromPos = root and root.Position or goal
+            local okP, isBad, part = pcall(Bot.Imba.PathIsDangerous, Bot.Imba, fromPos, goal)
+            if okP then bad, badPart = isBad == true, part end
+        end
+        if not bad then return goal end
+        -- try offsets around the poison source to prefer bridges/clear sides
+        local source = badPart and badPart.Position or goal
+        local offsets = {
+            Vector3.new(10,0,0), Vector3.new(-10,0,0), Vector3.new(0,0,10), Vector3.new(0,0,-10),
+            Vector3.new(14,0,14), Vector3.new(-14,0,14), Vector3.new(14,0,-14), Vector3.new(-14,0,-14),
+        }
+        for _,off in ipairs(offsets) do
+            local cand = goal + off
+            local ok2, isBad2 = pcall(Bot.Imba.PathIsDangerous, Bot.Imba, goal - (goal-goal), cand) -- dummy
+            -- simple distance from poison source; prefer farther
+            if (cand - source).Magnitude > (best - source).Magnitude + 4 then
+                best = cand
+            end
+        end
+        return best
+    end
+
+    local function wrapMovement()
+        local mv = Bot.Movement
+        if not mv or mv.__ultraWrapped then return end
+        if type(mv.SetGoal) == "function" then
+            local old = mv.SetGoal
+            function mv:SetGoal(goal, opts)
+                if goal and goal.Position then goal = goal.Position end
+                if typeof(goal) == "Vector3" and Bot.Imba and Bot.Imba.ScanHazards and Settings.AvoidPoisonTables ~= false then
+                    local st = Bot.Imba:ScanHazards(false)
+                    if st and st.hasPoison then
+                        -- if goal is too close to poison part, nudge to side (prefer bridge/clear path)
+                        for _,p in ipairs(st.poisonedParts or {}) do
+                            if p and p.Parent then
+                                local d = (goal - p.Position).Magnitude
+                                local r = math.max(p.Size.X, p.Size.Z) * 0.6 + 5
+                                if d < r then
+                                    local away = (goal - p.Position)
+                                    if away.Magnitude < 0.1 then away = Vector3.new(1,0,0) end
+                                    goal = p.Position + away.Unit * (r + 4)
+                                end
+                            end
+                        end
+                        -- avoid direct line through poison when possible
+                        local root = LocalPlayer and LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+                        if root and type(Bot.Imba.PathIsDangerous) == "function" then
+                            local bad, part = Bot.Imba:PathIsDangerous(root.Position, goal)
+                            if bad and part and part.Parent then
+                                local lateral = Vector3.new(-(goal.Z-root.Position.Z), 0, goal.X-root.Position.X)
+                                if lateral.Magnitude > 0.1 then
+                                    lateral = lateral.Unit
+                                    local c1 = goal + lateral * 12
+                                    local c2 = goal - lateral * 12
+                                    local b1 = select(1, Bot.Imba:PathIsDangerous(root.Position, c1))
+                                    local b2 = select(1, Bot.Imba:PathIsDangerous(root.Position, c2))
+                                    if not b1 then goal = c1 elseif not b2 then goal = c2 end
+                                end
+                            end
+                        end
+                    end
+                end
+                if opts and opts.sprint == true and Settings.NoWaste == true and Settings.ConserveStamina ~= false then
+                    -- don't sprint pointlessly when very close / safe roam
+                    local root = LocalPlayer and LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+                    if root and typeof(goal) == "Vector3" then
+                        local d = (goal - root.Position).Magnitude
+                        local sense = lastSense or {}
+                        local danger = sense.underAttack or sense.incomingAttack or sense.damaged or (tonumber(sense.killerDistance) or math.huge) < 45
+                        local mode = tostring(opts.mode or "")
+                        if not danger and mode ~= "flee" and mode ~= "chase" and d < (tonumber(Settings.SprintMinDistance) or 18) then
+                            opts = table.clone(opts)
+                            opts.sprint = false
+                        end
+                    end
+                end
+                return old(self, goal, opts)
+            end
+        end
+        mv.__ultraWrapped = true
+        slog("INFO", "Movement.SetGoal wrapped (poison avoid + stamina save)")
+    end
+
     task.spawn(function()
         while not Bot.Destroyed do
             pcall(wrapItems)
             pcall(wrapAbility)
+            pcall(wrapMovement)
             task.wait(2)
         end
     end)
 
-    -- Extra hotkeys: F9 toggle dashboard, F10 cycle difficulty
+    -- Extra hotkeys: F9 dashboard, F10 difficulty, F4 quick panel, F11 language
     UserInputService.InputBegan:Connect(function(input, gpe)
         if gpe then return end
         if input.KeyCode == Enum.KeyCode.F9 then
@@ -14792,6 +14995,12 @@ do
             if Bot.Imba and type(Bot.Imba.ApplyDifficulty) == "function" then Bot.Imba:ApplyDifficulty(nextName) end
             Settings.Difficulty = nextName
             slog("INFO", "difficulty " .. nextName)
+        elseif input.KeyCode == Enum.KeyCode.F4 then
+            if Bot.Imba then Bot.Imba.State.started = false; Settings.StartupMenuEnabled = true; Bot.Imba:ShowMenu() end
+        elseif input.KeyCode == Enum.KeyCode.F11 then
+            Settings.Language = (Settings.Language == "ru") and "en" or "ru"
+            if type(Bot.Save) == "function" then pcall(Bot.Save) end
+            slog("INFO", "language " .. tostring(Settings.Language))
         end
     end)
 
