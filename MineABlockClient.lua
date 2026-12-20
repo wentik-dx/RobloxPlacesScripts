@@ -19501,6 +19501,7 @@ function M.show(title, text, kind, duration)
         end
     end)
 
+
     local info = TweenInfo.new(duration, Enum.EasingStyle.Linear, Enum.EasingDirection.Out)
     toast.progressTween = Util.TweenService:Create(progress, info, { Size = UDim2.new(0, 0, 1, 0) })
     toast.progressTween:Play()
