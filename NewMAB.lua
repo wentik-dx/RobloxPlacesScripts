@@ -562,7 +562,7 @@ function M.list(opts)
     opts = opts or {}
     local lp = localPlayer()
     local root = Net.getRoot()
-    local origin = root and root.Position or Vector3.new(0, 0, 0)
+    local origin = opts.origin or (root and root.Position) or Vector3.new(0, 0, 0)
     local range = tonumber(opts.range) or 100000
     if range <= 0 then range = math.huge end
     local includeFriends = opts.includeFriends == true
@@ -1261,6 +1261,28 @@ function M.apply(data, opts)
     local modules = type(data.modules) == "table" and data.modules or {}
     if type(modules["Game.AutoGrmsPicker"]) == "table" and modules["Game.AutoGemsPicker"] == nil then
         modules["Game.AutoGemsPicker"] = modules["Game.AutoGrmsPicker"]
+    end
+    if modules["Misc.AntiAfkKick"] == nil then
+        local oldAfk = modules["Misc.AntiAFK"]
+        local oldKick = modules["Misc.AntiKick"]
+        if type(oldAfk) == "table" or type(oldKick) == "table" then
+            local merged = { enabled = false, settings = {} }
+            if type(oldKick) == "table" then
+                if type(oldKick.settings) == "table" then
+                    for k, v in pairs(oldKick.settings) do merged.settings[k] = v end
+                end
+                if oldKick.enabled then merged.enabled = true end
+                if type(oldKick.keybind) == "string" then merged.keybind = oldKick.keybind end
+            end
+            if type(oldAfk) == "table" then
+                if type(oldAfk.settings) == "table" then
+                    for k, v in pairs(oldAfk.settings) do merged.settings[k] = v end
+                end
+                if oldAfk.enabled then merged.enabled = true end
+                if type(oldAfk.keybind) == "string" then merged.keybind = oldAfk.keybind end
+            end
+            modules["Misc.AntiAfkKick"] = merged
+        end
     end
     local pending = {}
     for _, mod in ipairs(State.modules) do
@@ -3840,6 +3862,32 @@ local EN = {
     ["Пресет переименован: "] = "Preset renamed: ",
     ["Не удалось переименовать пресет."] = "Failed to rename preset.",
     ["Сохранённые конфигурации и пресеты настроек модулей."] = "Saved configurations and module setting presets.",
+
+    ["Объединённый анти-АФК и анти-кик: реагирует на событие Idled, имитирует ввод (VirtualUser и функции executor), слегка двигает и подпрыгивает персонажа, не давая Roblox выкинуть за 20 минут бездействия."] = "Combined anti-AFK and anti-kick: reacts to the Idled event, simulates input (VirtualUser and executor functions), slightly moves and jumps the character, preventing Roblox from kicking you after 20 minutes of inactivity.",
+    ["Реагировать на событие Idled"] = "React to the Idled event",
+    ["Имитация ввода (VirtualUser)"] = "Input simulation (VirtualUser)",
+    ["Функции executor (mouse/keypress)"] = "Executor functions (mouse/keypress)",
+    ["Уведомлять о сбросе Idled"] = "Notify about Idled reset",
+    ["AntiAfkKick: сброс AFK (Idled)"] = "AntiAfkKick: AFK reset (Idled)",
+
+    ["Ищет выбранные блоки, телепортируется к ним, ломает киркой, подбирает и сдаёт на базу. Защита от кражи блоков из отдельного списка (телепорт к вору, удары, возврат к блоку и на плот), тихий режим, возврат на плот при отсутствии блоков и оверлей статистики."] = "Finds selected blocks, teleports to them, breaks them with a pickaxe, picks them up and deposits them at the base. Theft protection for blocks from a separate list (teleport to the thief, hits, return to the block and to the plot), quiet mode, return to plot when there are no blocks and a stats overlay.",
+    ["Защита блоков от кражи"] = "Block theft protection",
+    ["Защищаемые блоки (кража)"] = "Protected blocks (theft)",
+    ["Ударов по вору"] = "Hits on thief",
+    ["Интервал ударов"] = "Hit interval",
+    ["Оружие защиты"] = "Defense weapon",
+    ["Радиус поиска вора"] = "Thief search radius",
+    ["Уведомлять о краже"] = "Notify about theft",
+    ["Защита: %s"] = "Defense: %s",
+    ["Защита: %s забрал %s — атака"] = "Defense: %s took %s — attacking",
+    ["Защита: блок %s отбит"] = "Defense: block %s recovered",
+
+    ["Собирает гемы: телепортируется к дропам (Mid.DroppedBlocks, теги, объекты с gem-именем/атрибутами), ломает и обыскивает Gem Capsule, активирует дропы (касание, prompt, клик, PickUp), учитывает автоначисленные гемы, возвращается обратно и показывает статистику."] = "Collects gems: teleports to drops (Mid.DroppedBlocks, tags, objects with gem names/attributes), breaks and searches Gem Capsule, activates drops (touch, prompt, click, PickUp), tracks auto-awarded gems, returns back and shows statistics.",
+    ["Ломать Gem Capsule (капсулы с гемами)"] = "Break Gem Capsule (gem capsules)",
+    ["Учитывать автоначисленные гемы"] = "Track auto-awarded gems",
+    ["Собрано гемов: %d"] = "Gems collected: %d",
+    ["%d мин"] = "%d min",
+    [" мин"] = " min",
 }
 
 local orderedKeys = nil
@@ -4255,6 +4303,7 @@ function M.positionAtBlock(block, opts)
     if not pos then return false end
     local height = opts.height or 2.0
     Net.setFrozen(false)
+    Net.setNoclip(false)
     local root = Net.getRoot()
     if root then
         pcall(function()
@@ -4269,10 +4318,45 @@ function M.positionAtBlock(block, opts)
     return true
 end
 
+function M.voidY()
+    local plotY = 0
+    local ok, enter = pcall(function() return Net.getPlotEnter() end)
+    if ok and enter and enter.Position then
+        plotY = enter.Position.Y
+    end
+    return math.min(-12, plotY - 20)
+end
+
+function M.checkVoid()
+    local root = Net.getRoot()
+    if root and root.Position.Y < M.voidY() then
+        Net.setNoclip(false)
+        Net.setFrozen(false)
+        pcall(function() Net.teleportToOwnPlot(4) end)
+        task.wait(0.08)
+        Net.restorePhysics()
+        return true
+    end
+    return false
+end
+
 function M.breakBlock(block, isAlive, interval, timeout, quiet)
+    Net.setNoclip(false)
     if not block or not block.Parent then return false, "gone" end
     interval = tonumber(interval) or 0.1
     local deadline = os.clock() + (timeout or 25)
+    local blockId = nil
+    pcall(function() blockId = block:GetAttribute("ID") end)
+    local function brokenNow()
+        if block and block.Parent then
+            return block:GetAttribute("Broken") == true
+        end
+        if blockId ~= nil then
+            local found = M.findBlockById(blockId)
+            if found and found.Parent and found:GetAttribute("Broken") == true then return true end
+        end
+        return block == nil or block.Parent == nil
+    end
 
     Net.setFrozen(false)
     local tool = M.ensurePickaxe()
@@ -4292,9 +4376,29 @@ function M.breakBlock(block, isAlive, interval, timeout, quiet)
     end
 
     local lastCheck = 0
+    local stunSince = nil
     while block.Parent and block:GetAttribute("Broken") ~= true do
-        if not isAlive() then return false, "stopped" end
-        if os.clock() >= deadline then return false, "timeout" end
+        if not isAlive() or not Net.isAlive() then
+            Net.setNoclip(false)
+            Net.setFrozen(false)
+            return brokenNow(), "interrupted"
+        end
+        if os.clock() >= deadline then
+            Net.setNoclip(false)
+            Net.setFrozen(false)
+            return brokenNow(), "timeout"
+        end
+        if Net.isStunned() or Net.isAttacking() then
+            stunSince = stunSince or os.clock()
+            if os.clock() - stunSince >= 0.5 then
+                Net.setNoclip(false)
+                Net.setFrozen(false)
+                return brokenNow(), "interrupted"
+            end
+        else
+            stunSince = nil
+        end
+        M.checkVoid()
         if Net.isAlive() and not Net.isStunned() and not Net.isAttacking() then
             local now = os.clock()
             if now - lastCheck > 0.25 then
@@ -4320,19 +4424,83 @@ function M.breakBlock(block, isAlive, interval, timeout, quiet)
         end
         Net.tweenWait(interval)
     end
-    if not block.Parent then return true end
-    return block:GetAttribute("Broken") == true
+    Net.setNoclip(false)
+    if block.Parent then
+        if block:GetAttribute("Broken") == true then return true end
+        return brokenNow()
+    end
+    return true, "gone"
 end
 
-local function findBlockById(blockId)
+function M.findBlockById(blockId)
     if blockId == nil then return nil end
-    for _, b in ipairs(Net.getBlocks(true)) do
-        if b.Parent and b:GetAttribute("ID") == blockId then return b end
+    local function scan(list)
+        for _, b in ipairs(list or {}) do
+            if b and b.Parent and b:GetAttribute("ID") == blockId then return b end
+        end
+        return nil
     end
-    for _, b in ipairs(Net.getPlotBlocks()) do
-        if b.Parent and b:GetAttribute("ID") == blockId then return b end
+    local found = scan(Net.getBlocks(true))
+    if found then return found end
+    found = scan(Net.getPlotBlocks())
+    if found then return found end
+    if Net.getDroppedBlocks then
+        found = scan(Net.getDroppedBlocks())
+        if found then return found end
+    end
+    local mid = workspace:FindFirstChild("Mid")
+    local drop = mid and mid:FindFirstChild("DroppedBlocks")
+    if drop then
+        for _, d in ipairs(drop:GetChildren()) do
+            if d:IsA("BasePart") or d:IsA("Model") then
+                local did = d:GetAttribute("ID")
+                local match = d:GetAttribute("Block") and did == blockId
+                if not match and did == blockId then match = true end
+                if not match and tonumber(d.Name) == blockId then match = true end
+                if match then return d end
+            end
+        end
+        for _, d in ipairs(drop:GetDescendants()) do
+            if d:GetAttribute("ID") == blockId and (d:IsA("Model") or d:IsA("BasePart")) then return d end
+        end
     end
     return nil
+end
+
+function M.findBrokenBlock(opts)
+    opts = opts or {}
+    local root = Net.getRoot()
+    local origin = opts.origin or (root and root.Position) or Vector3.new(0, 0, 0)
+    local maxDist = tonumber(opts.maxDist) or math.huge
+    if maxDist <= 0 then maxDist = math.huge end
+    local cash = Net.getCash()
+    local best, bestDist = nil, maxDist
+    local function scan(list)
+        for _, b in ipairs(list or {}) do
+            if b and b.Parent and b:GetAttribute("Broken") == true and not (opts.exclude and opts.exclude[b]) then
+                local name = b:GetAttribute("Name") or b.Name
+                if not opts.selection or Blocks.selectionMatch(opts.selection, name) then
+                    local cost = tonumber(b:GetAttribute("Cost")) or 0
+                    if not opts.onlyAffordable or cash >= cost then
+                        if not opts.filter or opts.filter(b) then
+                            local pos = Net.getBlockPos(b)
+                            if pos then
+                                local d = (pos - origin).Magnitude
+                                if d <= bestDist then
+                                    best = b
+                                    bestDist = d
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    scan(Net.getBlocks(true))
+    scan(Net.getPlotBlocks())
+    if Net.getDroppedBlocks then scan(Net.getDroppedBlocks()) end
+    return best, bestDist
 end
 
 local function isInOwnPlotBlocks(block)
@@ -4344,22 +4512,39 @@ end
 
 function M.pickupBlock(block, isAlive, timeout, opts)
     if not block then return false end
-    if Net.isHeldBlock() then return true end
+    if Net.isHeldBlock() then
+        Net.setNoclip(false)
+        return true
+    end
     opts = opts or {}
     local quiet = opts.quiet == true
+    local stopOnStun = opts.stop_on_stun == true
     local blockId = nil
     pcall(function() blockId = block:GetAttribute("ID") end)
     local deadline = os.clock() + (timeout or 4)
     local attempts = 0
     local lastPos = Net.getBlockPos(block)
     local away = nil
+    Net.setFrozen(false)
+    Net.setNoclip(false)
 
     while os.clock() < deadline do
-        if not isAlive() then return false end
-        if Net.isHeldBlock() then return true end
+        if not isAlive() then
+            Net.setNoclip(false)
+            return false
+        end
+        if stopOnStun and Net.isStunned() then
+            Net.setNoclip(false)
+            return false
+        end
+        if Net.isHeldBlock() then
+            Net.setNoclip(false)
+            return true
+        end
+        M.checkVoid()
 
         if not block or not block.Parent then
-            local found = findBlockById(blockId)
+            local found = M.findBlockById(blockId)
             if found then block = found end
         end
 
@@ -4368,7 +4553,10 @@ function M.pickupBlock(block, isAlive, timeout, opts)
             local pos = Net.getBlockPos(block)
             if pos then lastPos = pos end
             local cost = tonumber(block:GetAttribute("Cost")) or 0
-            if Net.getCash() < cost then return false end
+            if Net.getCash() < cost then
+                Net.setNoclip(false)
+                return false
+            end
             prompt = Net.getPrompt(block)
         end
 
@@ -4401,34 +4589,53 @@ function M.pickupBlock(block, isAlive, timeout, opts)
                         Net.teleport(stand)
                         task.wait(0.03)
                     end
+                    Net.setNoclip(false)
+                    M.checkVoid()
                 end
                 pcall(function() Net.fireProximityPrompt(prompt) end)
                 task.wait(0.04)
+                Net.setNoclip(false)
                 if Net.isHeldBlock() then return true end
             end
         end
 
-        if Net.isHeldBlock() then return true end
+        if Net.isHeldBlock() then
+            Net.setNoclip(false)
+            return true
+        end
 
         if blockId ~= nil and (not prompt or attempts % 2 == 1) then
             pcall(function() Net.firePickup(blockId) end)
             task.wait(0.03)
-            if Net.isHeldBlock() then return true end
+            if Net.isHeldBlock() then
+                Net.setNoclip(false)
+                return true
+            end
         end
 
         attempts = attempts + 1
         task.wait(quiet and 0.14 or 0.08)
     end
+    Net.setNoclip(false)
     return Net.isHeldBlock()
 end
 
 function M.deposit(isAlive, timeout)
-    if not Net.isHeldBlock() then return true end
+    if not Net.isHeldBlock() then
+        Net.setNoclip(false)
+        return true
+    end
     local deadline = os.clock() + (timeout or 6)
     local attempts = 0
     while os.clock() < deadline do
-        if not isAlive() then return false end
-        if not Net.isHeldBlock() then return true end
+        if not isAlive() then
+            Net.setNoclip(false)
+            return false
+        end
+        if not Net.isHeldBlock() then
+            Net.setNoclip(false)
+            return true
+        end
         attempts = attempts + 1
         local enter = Net.getPlotEnter()
         if not enter then
@@ -4437,6 +4644,7 @@ function M.deposit(isAlive, timeout)
         end
         if enter then
             Net.setFrozen(false)
+            Net.setNoclip(false)
             local offsets = {
                 Vector3.new(0, 2.0, 0),
                 Vector3.new(0.6, 1.6, 0.4),
@@ -4452,6 +4660,8 @@ function M.deposit(isAlive, timeout)
         end
         task.wait(0.12)
     end
+    Net.setNoclip(false)
+    Net.setFrozen(false)
     return not Net.isHeldBlock()
 end
 
@@ -7316,10 +7526,9 @@ local MODULE_PATHS = {
     "modules.game.fastdeposit",
     "modules.game.safemine",
 
-    "modules.misc.antiafk",
+    "modules.misc.antiafkkick",
     "modules.misc.antiboogie",
     "modules.misc.antifall",
-    "modules.misc.antikick",
     "modules.misc.antiplatformstand",
     "modules.misc.antipunish",
     "modules.misc.antistuck",
@@ -12555,32 +12764,40 @@ function def.onDisable(ctx) Loop.stop(ctx); ctx.net.restorePhysics() end
 return def
 end)
 __define('modules.game.autogemspicker', function()
-local Loop = require("core.loop")
-local Overlay = require("core.overlay")
-local Loc = require("core.locale")
-
+local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local CollectionService = game:GetService("CollectionService")
+
+local Loop = require("core.loop")
+local Overlay = require("core.overlay")
+local Miner = require("core.miner")
+local Loc = require("core.locale")
 
 local def = {
     name = "AutoGemsPicker",
     category = "Game",
     presets = true,
-    description = "Телепортируется ко всем гемам (алмазикам), выпавшим из добытых блоков, собирает их, возвращается обратно и показывает статистику сбора.",
+    description = "Собирает гемы: телепортируется к дропам (Mid.DroppedBlocks, теги, объекты с gem-именем/атрибутами), ломает и обыскивает Gem Capsule, активирует дропы (касание, prompt, клик, PickUp), учитывает автоначисленные гемы, возвращается обратно и показывает статистику.",
     settings = {
         { type = "slider", key = "interval", name = "Пауза между гемами", min = 0.1, max = 3, step = 0.05, default = 0.3, format = function(v) return string.format("%.2f s", v) end },
-        { type = "slider", key = "yield_time", name = "Ожидание подбора", min = 0.05, max = 1, step = 0.05, default = 0.2, format = function(v) return string.format("%.2f s", v) end },
+        { type = "slider", key = "yield_time", name = "Ожидание подбора", min = 0.05, max = 1, step = 0.05, default = 0.25, format = function(v) return string.format("%.2f s", v) end },
         { type = "slider", key = "max_range", name = "Макс. дистанция (0 = без лимита)", min = 0, max = 2000, step = 50, default = 0, format = function(v) return v <= 0 and "без лимита" or (tostring(math.floor(v + 0.5)) .. " studs") end },
+        { type = "toggle", key = "mine_capsules", name = "Ломать Gem Capsule (капсулы с гемами)", default = true },
+        { type = "toggle", key = "collect_auto", name = "Учитывать автоначисленные гемы", default = true },
         { type = "toggle", key = "return_back", name = "Возвращаться обратно", default = true },
         { type = "slider", key = "return_delay", name = "Задержка возврата", min = 0, max = 2, step = 0.05, default = 0.2, format = function(v) return string.format("%.2f s", v) end },
         { type = "toggle", key = "show_overlay", name = "Оверлей статистики", default = true },
-        { type = "slider", key = "stats_minutes", name = "Гемов за N минут (окно статистики)", min = 1, max = 60, step = 1, default = 5, format = function(v) return tostring(math.floor(v + 0.5)) .. " мин" end },
+        { type = "slider", key = "stats_minutes", name = "Гемов за N минут (окно статистики)", min = 1, max = 60, step = 1, default = 5, format = function(v) return string.format(Loc.t("%d мин"), math.floor(v + 0.5)) end },
         { type = "toggle", key = "notify", name = "Уведомлять о сборе", default = false },
     },
 }
 
 local skipUntil = {}
 local failed = {}
+local capsuleSkip = {}
+local lastGems = nil
+local pendingReturnCF = nil
+local pendingReturnAt = 0
 
 local stats = {
     total = 0,
@@ -12592,24 +12809,51 @@ local overlay = nil
 local overlayRefs = nil
 local lastOverlayRefresh = 0
 
+local GEM_WORDS = { "gem", "diamond", "crystal", "алмаз", "кристалл", "самоцвет" }
+local GEM_TAGS = { "Gem", "Gems", "GemDrop", "GemDrops", "Diamond", "Diamonds", "Crystal", "Crystals" }
+local SKIP_MODEL_NAMES = {
+    blocks = true,
+    map = true,
+    ignore = true,
+    fx = true,
+    characters = true,
+    camera = true,
+    playerstools = true,
+    npcs = true,
+    dummies = true,
+    shop = true,
+    plots = true,
+}
+
 local function textOf(inst)
     return string.lower(tostring(inst and inst.Name or ""))
 end
 
 local function nameHasGem(n)
-    return string.find(n, "gem", 1, true) ~= nil
-        or string.find(n, "diamond", 1, true) ~= nil
-        or string.find(n, "алмаз", 1, true) ~= nil
-        or string.find(n, "кристалл", 1, true) ~= nil
+    if not n or n == "" then return false end
+    n = string.lower(tostring(n))
+    for _, w in ipairs(GEM_WORDS) do
+        if string.find(n, w, 1, true) then return true end
+    end
+    return false
+end
+
+local function isCapsuleName(inst)
+    if not inst then return false end
+    return string.find(textOf(inst), "capsule", 1, true) ~= nil
 end
 
 local function underBlock(inst)
     local cur = inst
     local depth = 0
-    while cur and cur ~= Workspace and depth < 12 do
+    while cur and cur ~= Workspace and depth < 14 do
         if cur.GetAttribute then
             if cur:GetAttribute("Block") == true then return true end
+        end
+        if cur ~= inst then
+            if cur:IsA("Model") and cur:FindFirstChildOfClass("Humanoid") then return true end
             local n = textOf(cur)
+            if n == "blocks" then return true end
             if string.find(n, "capsule", 1, true) then return true end
         end
         cur = cur.Parent
@@ -12622,182 +12866,197 @@ local function hasGemAttribute(inst)
     local ok, attrs = pcall(function() return inst:GetAttributes() end)
     if not ok or type(attrs) ~= "table" then return false end
     for k, v in pairs(attrs) do
-        if nameHasGem(string.lower(tostring(k))) or (type(v) == "string" and nameHasGem(string.lower(v))) then
+        local ks = string.lower(tostring(k))
+        if string.find(ks, "gem", 1, true) or string.find(ks, "diamond", 1, true) or string.find(ks, "crystal", 1, true) then
             return true
+        end
+        if type(v) == "string" then
+            local vs = string.lower(v)
+            if nameHasGem(vs) and not string.find(vs, "capsule", 1, true) then
+                return true
+            end
         end
     end
     return false
 end
 
-local function isGemModel(m)
-    if not m or not m.Parent or underBlock(m) then return false end
-    local name = textOf(m)
-    local named = nameHasGem(name)
-    if not named then return false end
-    if hasGemAttribute(m) then return true end
-    if m:FindFirstChild("Gem", true) or m:FindFirstChild("Query", true) or m:FindFirstChild("Diamond", true) then
-        return true
+local function hasGemTag(inst)
+    for _, tag in ipairs(GEM_TAGS) do
+        local ok, has = pcall(function() return CollectionService:HasTag(inst, tag) end)
+        if ok and has then return true end
     end
-    return m:IsA("Model")
+    return false
+end
+
+local function hasGemChild(model)
+    local ok, descendants = pcall(function() return model:GetDescendants() end)
+    if not ok or type(descendants) ~= "table" then return false end
+    for _, d in ipairs(descendants) do
+        if d ~= model and d:IsA("BasePart") then
+            local n = textOf(d)
+            if n == "gem" or n == "query" or n == "diamond" or n == "crystal" or nameHasGem(n) then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local function isGemLike(inst)
+    if not inst or not inst.Parent then return false end
+    if underBlock(inst) or isCapsuleName(inst) then return false end
+    if inst:IsA("Model") and inst:FindFirstChildOfClass("Humanoid") then return false end
+    if nameHasGem(inst.Name) or hasGemAttribute(inst) or hasGemTag(inst) then return true end
+    if inst:IsA("Model") then
+        if inst:FindFirstChild("Gem", true) or inst:FindFirstChild("Query", true) or inst:FindFirstChild("Diamond", true) then
+            return true
+        end
+        local par = inst.Parent
+        if par and par:IsA("Model") and (nameHasGem(par.Name) or hasGemAttribute(par)) then
+            return true
+        end
+        return false
+    end
+    if inst:IsA("BasePart") then
+        local n = textOf(inst)
+        if n == "query" or n == "gem" or n == "diamond" or n == "crystal" then
+            return true
+        end
+        local par = inst.Parent
+        if par and par:IsA("Model") and (nameHasGem(par.Name) or hasGemAttribute(par) or hasGemTag(par)) then
+            return true
+        end
+        if par and (par:IsA("Folder") or par:IsA("Model")) then
+            for _, sib in ipairs(par:GetChildren()) do
+                if sib ~= inst and sib:IsA("BasePart") then
+                    local sn = textOf(sib)
+                    if sn == "gem" or sn == "query" or sn == "diamond" or sn == "crystal" then
+                        return true
+                    end
+                end
+            end
+        end
+    end
+    return false
 end
 
 local function anchorPartOf(inst)
     if not inst or not inst.Parent then return nil end
+    if underBlock(inst) or isCapsuleName(inst) then return nil end
     if inst:IsA("BasePart") then
-        local n = textOf(inst)
-        if n == "query" or n == "gem" or n == "diamond" or nameHasGem(n) then return inst end
+        if isGemLike(inst) then return inst end
         return nil
     end
     if inst:IsA("Model") then
-        if not isGemModel(inst) then return nil end
+        if inst:FindFirstChildOfClass("Humanoid") then return nil end
+        if not isGemLike(inst) then return nil end
         local q = inst:FindFirstChild("Query", true)
         if q and q:IsA("BasePart") then return q end
-        local g = inst:FindFirstChild("Gem", true)
-        if g and g:IsA("BasePart") then return g end
-        local d = inst:FindFirstChild("Diamond", true)
-        if d and d:IsA("BasePart") then return d end
-        return inst.PrimaryPart or inst:FindFirstChildWhichIsA("BasePart", true)
+        for _, nm in ipairs({ "Gem", "Diamond", "Crystal" }) do
+            local g = inst:FindFirstChild(nm, true)
+            if g and g:IsA("BasePart") then return g end
+        end
+        local prim = inst.PrimaryPart
+        if prim and prim:IsA("BasePart") then return prim end
+        local ok, part = pcall(function() return inst:FindFirstChildWhichIsA("BasePart", true) end)
+        if ok then return part end
     end
     return nil
 end
 
-local function partBelongsToGem(part)
-    if not part or not part.Parent then return false end
-    if underBlock(part) then return false end
-    local name = textOf(part)
-    if nameHasGem(name) and not string.find(name, "capsule", 1, true) then return true end
-    if name ~= "gem" and name ~= "query" and name ~= "diamond" then return false end
-    local par = part.Parent
-    if par and (isGemModel(par) or nameHasGem(textOf(par))) then return true end
-    if par then
-        local pn = textOf(par)
-        if nameHasGem(pn) then return true end
-        for _, ch in ipairs(par:GetChildren()) do
-            if ch ~= part and ch:IsA("BasePart") then
-                local cn = textOf(ch)
-                if cn == "gem" or cn == "query" or cn == "diamond" then return true end
-            end
-        end
-    end
-    return false
-end
-
 local function addCandidate(inst, out, seen)
-    if not inst or not inst.Parent or underBlock(inst) then return end
+    if not inst or not inst.Parent or seen[inst] then return end
     local anchor = anchorPartOf(inst)
-    if not anchor then
-        if inst:IsA("BasePart") and partBelongsToGem(inst) then
-            anchor = inst
-            if textOf(inst) == "gem" and inst.Parent then
-                local q = inst.Parent:FindFirstChild("Query")
-                if q and q:IsA("BasePart") then anchor = q end
-            end
-        else
-            return
-        end
-    end
-    if not anchor or not anchor.Parent or seen[anchor] then return end
+    if not anchor or seen[anchor] then return end
     seen[anchor] = true
     out[#out + 1] = anchor
 end
 
-local function scanTree(root, out, seen)
-    for _, ch in ipairs(root:GetChildren()) do
-        local ok, keep = pcall(function()
-            if ch:IsA("BasePart") or ch:IsA("Model") then
-                addCandidate(ch, out, seen)
+local function scanTree(root, out, seen, depth)
+    if not root or depth > 7 then return end
+    local ok, children = pcall(function() return root:GetChildren() end)
+    if not ok or type(children) ~= "table" then return end
+    for _, ch in ipairs(children) do
+        local low = textOf(ch)
+        if not SKIP_MODEL_NAMES[low] and not string.find(low, "capsule", 1, true) then
+            local isModel = ch:IsA("Model")
+            if ch:IsA("BasePart") or isModel then
+                if not (isModel and ch:FindFirstChildOfClass("Humanoid")) then
+                    addCandidate(ch, out, seen)
+                    if isModel then
+                        scanTree(ch, out, seen, depth + 1)
+                    end
+                end
+            elseif ch:IsA("Folder") then
+                scanTree(ch, out, seen, depth + 1)
             end
-            if ch:IsA("Folder") or ch:IsA("Model") then
-                local low = textOf(ch)
-                if low == "ignore" or low == "characters" or low == "camera" or low == "fx" or low == "playerstools" then
-                    return false
-                end
-                if low == "blocks" and ch.Parent and textOf(ch.Parent) ~= "" then
-                    return false
-                end
-                if ch:IsA("Model") and ch:FindFirstChildOfClass("Humanoid") then
-                    return false
-                end
-                return true
-            end
-            return ch:IsA("Folder")
-        end)
-        if ok and keep then
-            scanTree(ch, out, seen)
         end
     end
 end
 
 local function findGems(now)
     local out, seen = {}, {}
-    scanTree(Workspace, out, seen)
-
-    for _, tag in ipairs({ "Gem", "Gems", "GemDrop", "Diamond", "Diamonds" }) do
-        local ok, tagged = pcall(function() return CollectionService:GetTagged(tag) end)
-        if ok and type(tagged) == "table" then
-            for _, inst in ipairs(tagged) do
-                if inst and inst.Parent and not underBlock(inst) then
-                    if inst:IsA("BasePart") or inst:IsA("Model") then
-                        addCandidate(inst, out, seen)
+    local mid = Workspace:FindFirstChild("Mid")
+    local containers = {}
+    local blocksFolder = mid and mid:FindFirstChild("Blocks")
+    if mid then
+        local ok, children = pcall(function() return mid:GetChildren() end)
+        if ok and type(children) == "table" then
+            for _, ch in ipairs(children) do
+                if ch ~= blocksFolder then
+                    if ch:IsA("Folder") then
+                        containers[#containers + 1] = ch
+                    elseif ch:IsA("BasePart") then
+                        addCandidate(ch, out, seen)
                     end
                 end
             end
         end
     end
-
+    local okW, wsChildren = pcall(function() return Workspace:GetChildren() end)
+    if okW and type(wsChildren) == "table" then
+        for _, ch in ipairs(wsChildren) do
+            if ch ~= mid then
+                if ch:IsA("Folder") then
+                    local low = textOf(ch)
+                    if string.find(low, "drop", 1, true) or string.find(low, "gem", 1, true) then
+                        containers[#containers + 1] = ch
+                    end
+                elseif ch:IsA("BasePart") or (ch:IsA("Model") and not ch:FindFirstChildOfClass("Humanoid")) then
+                    addCandidate(ch, out, seen)
+                end
+            end
+        end
+    end
+    local okC, tagged = pcall(function() return CollectionService:GetTagged("Gem") end)
+    local _ = okC
+    local _ = tagged
+    for _, tag in ipairs(GEM_TAGS) do
+        local ok, list = pcall(function() return CollectionService:GetTagged(tag) end)
+        if ok and type(list) == "table" then
+            for _, inst in ipairs(list) do
+                if inst and inst.Parent and (inst:IsA("BasePart") or inst:IsA("Model")) then
+                    addCandidate(inst, out, seen)
+                end
+            end
+        end
+    end
+    for _, c in ipairs(containers) do
+        scanTree(c, out, seen, 0)
+    end
     local filtered = {}
     for _, part in ipairs(out) do
         local untilAt = skipUntil[part]
-        if not untilAt or now >= untilAt then
+        if part.Parent and (not untilAt or now >= untilAt) then
             filtered[#filtered + 1] = part
         end
     end
     return filtered
 end
 
-local function gemPos(part)
-    if not part or not part.Parent then return nil end
-    local ok, pos = pcall(function() return part.Position end)
-    if ok and pos then return pos end
-    local ok2, cf = pcall(function() return part.CFrame end)
-    if ok2 and cf then return cf.Position end
-    return nil
-end
-
-local function collectParts(part)
-    local out = {}
-    local function add(p)
-        if p and p:IsA("BasePart") and p.Parent then
-            for _, x in ipairs(out) do
-                if x == p then return end
-            end
-            if #out < 8 then out[#out + 1] = p end
-        end
-    end
-    add(part)
-    local par = part and part.Parent
-    if par and par:IsA("Model") then
-        local n = textOf(par)
-        if nameHasGem(n) or par:FindFirstChild("Gem", true) or par:FindFirstChild("Query", true) then
-            for _, d in ipairs(par:GetDescendants()) do
-                if d:IsA("BasePart") and #out < 8 then
-                    local dn = textOf(d)
-                    if dn ~= "" then add(d) end
-                end
-            end
-        end
-    else
-        local sib = par and par:FindFirstChild("Query")
-        if sib and sib:IsA("BasePart") then add(sib) end
-    end
-    return out
-end
-
 local function getGems(Net)
-    if Net and Net.getGems then
-        local ok, v = pcall(Net.getGems)
-        if ok then return tonumber(v) or 0 end
-    end
+    local ok, v = pcall(Net.getGems)
+    if ok then return tonumber(v) or 0 end
     return 0
 end
 
@@ -12860,7 +13119,7 @@ local function ensureOverlay()
     layout.Parent = overlay.body
 
     local totalRow, totalLeft, totalRight = Overlay.row(overlay.body, 1, "Всего гемов", "0")
-    local windowRow, windowLeft, windowRight = Overlay.row(overlay.body, 2, "≈ Гемов за 5 мин", "≈ 0")
+    local windowRow, windowLeft, windowRight = Overlay.row(overlay.body, 2, "≈ Гемов за %d мин", "≈ 0")
     local rateRow, rateLeft, rateRight = Overlay.row(overlay.body, 3, "В минуту (среднее)", "0.0")
     local uptimeRow, uptimeLeft, uptimeRight = Overlay.row(overlay.body, 4, "Аптайм", "00:00")
     local _ = totalRow
@@ -12911,78 +13170,281 @@ local function syncOverlay(ctx)
     end
 end
 
+local function cleanupStale()
+    for p in pairs(skipUntil) do
+        if type(p) ~= "table" and not (p and p.Parent) then skipUntil[p] = nil end
+    end
+    for p in pairs(failed) do
+        if type(p) ~= "table" and not (p and p.Parent) then failed[p] = nil end
+    end
+    for b in pairs(capsuleSkip) do
+        if type(b) ~= "table" and not (b and b.Parent) then capsuleSkip[b] = nil end
+    end
+end
+
 local function cleanup()
     skipUntil = {}
     failed = {}
+    capsuleSkip = {}
+    lastGems = nil
+    pendingReturnCF = nil
+    pendingReturnAt = 0
+end
+
+local function trackPassive(ctx)
+    local Net = ctx.net
+    local g = getGems(Net)
+    if lastGems == nil then
+        lastGems = g
+        return 0
+    end
+    if g > lastGems then
+        local diff = g - lastGems
+        lastGems = g
+        if ctx.get("collect_auto") ~= false then
+            recordGem(diff)
+            refreshOverlay(ctx, true)
+            if ctx.get("notify") == true then
+                pcall(function() ctx.notify(string.format(Loc.t("Собрано гемов: %d"), diff), "success") end)
+            end
+            return diff
+        end
+    elseif g < lastGems then
+        lastGems = g
+    end
+    return 0
+end
+
+local function gemPos(part)
+    if not part or not part.Parent then return nil end
+    local ok, pos = pcall(function() return part.Position end)
+    if ok and pos then return pos end
+    local ok2, cf = pcall(function() return part.CFrame end)
+    if ok2 and cf then return cf.Position end
+    return nil
+end
+
+local function collectParts(part)
+    local out = {}
+    local function add(p)
+        if p and p:IsA("BasePart") and p.Parent then
+            for _, x in ipairs(out) do
+                if x == p then return end
+            end
+            if #out < 8 then out[#out + 1] = p end
+        end
+    end
+    add(part)
+    local par = part and part.Parent
+    if par and par:IsA("Model") and not par:FindFirstChildOfClass("Humanoid") then
+        if isGemLike(par) then
+            local ok, descendants = pcall(function() return par:GetDescendants() end)
+            if ok and type(descendants) == "table" then
+                for _, d in ipairs(descendants) do
+                    if #out >= 8 then break end
+                    if d:IsA("BasePart") and not isCapsuleName(d) then add(d) end
+                end
+            end
+        end
+    end
+    local sib = par and par:FindFirstChild("Query")
+    if sib and sib:IsA("BasePart") then add(sib) end
+    return out
 end
 
 local function collectOne(ctx, part, alive)
     local Net = ctx.net
+    if not part or not part.Parent then return 0 end
     local pos = gemPos(part)
     if not pos then return 0 end
-    local root = Net.getRoot()
-    if not root then return 0 end
-    local basePos = root.Position
-    local dest = pos + Vector3.new(0, 0.8, 0)
     local partsToTouch = collectParts(part)
     local before = getGems(Net)
-
-    Net.setFrozen(false)
-    Net.setNoclip(false)
-    local function tapParts(offsetY)
+    local function stillThere()
+        return part and part.Parent ~= nil
+    end
+    local function tap(offsetY)
+        if not alive() or not ctx.isEnabled() or not Net.isAlive() or Net.isStunned() then return end
         for _, p in ipairs(partsToTouch) do
             if not alive() or not ctx.isEnabled() or not Net.isAlive() or Net.isStunned() then return end
             if p and p.Parent then
-                local pp = gemPos(p)
-                if pp then
-                    Net.teleport(pp + Vector3.new(0, offsetY or 0.3, 0))
-                end
-                pcall(function() Net.touchPart(p) end)
+                local pp = gemPos(p) or pos
+                Net.setFrozen(false)
+                Net.setNoclip(false)
+                Net.teleport(pp + Vector3.new(0, offsetY or 0.5, 0))
                 task.wait(0.03)
+                pcall(function() Net.touchPart(p) end)
+                local prompt = Net.getPrompt(p)
+                if not prompt and p.Parent and p.Parent:IsA("Model") then
+                    prompt = Net.getPrompt(p.Parent)
+                end
+                if prompt then
+                    pcall(function() Net.fireProximityPrompt(prompt) end)
+                end
+                pcall(function()
+                    local cd = p:FindFirstChildWhichIsA("ClickDetector", true)
+                    if cd and type(fireclickdetector) == "function" then
+                        fireclickdetector(cd, 1)
+                    end
+                end)
+                local id = p:GetAttribute("ID")
+                if id == nil and p.Parent then
+                    pcall(function() id = p.Parent:GetAttribute("ID") end)
+                end
+                if id ~= nil then
+                    pcall(function() Net.firePickup(id) end)
+                end
+                Miner.checkVoid()
             end
         end
     end
-    if Net.teleport(dest) then
-        tapParts(0.5)
-        task.wait(0.04)
-        if alive() and ctx.isEnabled() and Net.isAlive() and not Net.isStunned() then
-            tapParts(0.1)
-        end
-        local yield = tonumber(ctx.get("yield_time")) or 0.2
-        if yield > 0 then task.wait(yield) end
+    tap(0.6)
+    if alive() and ctx.isEnabled() and Net.isAlive() and not Net.isStunned() and stillThere() and getGems(Net) == before then
+        local waitStep = math.max(0.03, math.min(0.15, tonumber(ctx.get("yield_time")) or 0.25))
+        task.wait(waitStep)
+        tap(0.15)
     end
-
+    local yield = tonumber(ctx.get("yield_time")) or 0.25
+    if yield > 0 then task.wait(yield) end
     local after = getGems(Net)
     local delta = math.max(0, (tonumber(after) or 0) - (tonumber(before) or 0))
-    local stillThere = part and part.Parent ~= nil
+    if stillThere() and delta <= 0 then
+        task.wait(0.12)
+        after = getGems(Net)
+        delta = math.max(0, (tonumber(after) or 0) - (tonumber(before) or 0))
+    end
     if delta > 0 then
         failed[part] = nil
         skipUntil[part] = nil
+        lastGems = math.max(lastGems or 0, tonumber(after) or 0)
         return delta
     end
-    if not stillThere then
+    if not stillThere() then
         failed[part] = nil
         skipUntil[part] = nil
+        lastGems = math.max(lastGems or 0, (tonumber(before) or 0) + 1)
         return 1
     end
-
     failed[part] = (failed[part] or 0) + 1
-    local tries = failed[part]
-    if tries >= 2 then
+    if failed[part] >= 2 then
         skipUntil[part] = os.clock() + 4
         failed[part] = 0
     end
-    local _ = basePos
     return 0
+end
+
+local function isCapsuleBlock(b)
+    if not b or not b.Parent then return false end
+    local n = string.lower(tostring(b:GetAttribute("Name") or b.Name or ""))
+    if string.find(n, "gem capsule", 1, true) then return true end
+    local id = b:GetAttribute("ID")
+    if id == 86 then return true end
+    return false
+end
+
+local function findCapsule(Net)
+    local root = Net.getRoot()
+    if not root then return nil end
+    local now = os.clock()
+    local best, bestD = nil, math.huge
+    local ok, list = pcall(function() return Net.getBlocks(true) end)
+    if not ok or type(list) ~= "table" then return nil end
+    for _, b in ipairs(list) do
+        if b and b.Parent and b:GetAttribute("Broken") ~= true and isCapsuleBlock(b) then
+            local skip = capsuleSkip[b] or 0
+            if now >= skip then
+                local pos = Net.getBlockPos(b)
+                if pos then
+                    local d = (pos - root.Position).Magnitude
+                    if d < bestD then
+                        best = b
+                        bestD = d
+                    end
+                end
+            end
+        end
+    end
+    return best
+end
+
+local function handleCapsule(ctx, alive, capsule)
+    local Net = ctx.net
+    if not capsule or not capsule.Parent then return false end
+    if not pendingReturnCF then
+        local r = Net.getRoot()
+        if r then
+            pendingReturnCF = r.CFrame
+            pendingReturnAt = os.clock() + 2.5
+        end
+    end
+    local before = getGems(Net)
+    local function canAct()
+        return alive() and ctx.isEnabled() and ctx.isAlive() and not Net.isStunned()
+    end
+    Net.setNoclip(false)
+    Net.setFrozen(false)
+    Miner.positionAtBlock(capsule, { height = 3.0, freeze = false })
+    task.wait(0.06)
+    if not canAct() then return false end
+    local ok, reason = Miner.breakBlock(capsule, canAct, 0.1, 10, false)
+    task.wait(0.08)
+    if ok and capsule.Parent and capsule:GetAttribute("Broken") == true then
+        local pos = Net.getBlockPos(capsule)
+        if pos and canAct() then
+            Net.setFrozen(false)
+            Net.setNoclip(false)
+            Net.teleport(pos + Vector3.new(0, 3.0, 0))
+            task.wait(0.05)
+        end
+        if canAct() then
+            pcall(function()
+                if Miner.pickupBlock(capsule, canAct, 1.2, { quiet = false, stop_on_stun = true }) then
+                    if Net.isHeldBlock() then
+                        Miner.deposit(canAct, 4)
+                    end
+                end
+            end)
+        end
+    end
+    Net.setNoclip(false)
+    Net.setFrozen(false)
+    local after = getGems(Net)
+    local delta = math.max(0, (tonumber(after) or 0) - (tonumber(before) or 0))
+    if delta > 0 then
+        lastGems = math.max(lastGems or 0, tonumber(after) or 0)
+        recordGem(delta)
+        refreshOverlay(ctx, true)
+        if ctx.get("notify") == true then
+            pcall(function() ctx.notify(string.format(Loc.t("Собрано гемов: %d"), delta), "success") end)
+        end
+    end
+    capsuleSkip[capsule] = os.clock() + 1.5
+    if not ok and reason == "no_pickaxe" then
+        capsuleSkip[capsule] = os.clock() + 3
+    end
+    return true
+end
+
+local function returnBack(Net, startCF, alive, ctx)
+    if not startCF then return end
+    if not alive() or not ctx.isEnabled() or not ctx.isAlive() or Net.isStunned() then return end
+    local delay = tonumber(ctx.get("return_delay")) or 0.2
+    if delay > 0 then task.wait(delay) end
+    if alive() and ctx.isEnabled() and ctx.isAlive() and not Net.isStunned() then
+        Net.setFrozen(false)
+        Net.setNoclip(false)
+        Net.teleportCFrame(startCF)
+    end
 end
 
 local function worker(ctx, alive)
     local Net = ctx.net
     while alive() do
         syncOverlay(ctx)
-        if not ctx.isAlive() or Net.isStunned() then
+        if not ctx.isEnabled() or not ctx.isAlive() or Net.isStunned() then
             task.wait(0.2)
         else
+            Miner.checkVoid()
+            trackPassive(ctx)
             local now = os.clock()
             local gems = findGems(now)
             local maxRange = tonumber(ctx.get("max_range")) or 0
@@ -12998,18 +13460,17 @@ local function worker(ctx, alive)
                     end
                 end
             end
-            if #list == 0 then
-                for part in pairs(skipUntil) do
-                    if not part.Parent then skipUntil[part] = nil end
-                end
-                for part in pairs(failed) do
-                    if not part.Parent then failed[part] = nil end
-                end
-                task.wait(math.min(0.5, tonumber(ctx.get("interval")) or 0.3))
-            else
+            local cap = nil
+            if #list == 0 and ctx.get("mine_capsules") ~= false then
+                cap = findCapsule(Net)
+            end
+            if #list > 0 then
+                cleanupStale()
                 table.sort(list, function(a, b) return a.dist < b.dist end)
-                local startCF = nil
-                if ctx.get("return_back") ~= false and root then
+                local startCF = pendingReturnCF
+                pendingReturnCF = nil
+                pendingReturnAt = 0
+                if not startCF and ctx.get("return_back") ~= false and root then
                     startCF = root.CFrame
                 end
                 local collected = 0
@@ -13027,17 +13488,27 @@ local function worker(ctx, alive)
                     end
                 end
                 if collected > 0 and ctx.get("notify") == true then
-                    ctx.notify("Собрано гемов: " .. tostring(collected), "success")
+                    pcall(function() ctx.notify(string.format(Loc.t("Собрано гемов: %d"), collected), "success") end)
                 end
-                if startCF and alive() and ctx.isEnabled() and ctx.isAlive() and not Net.isStunned() then
-                    local delay = tonumber(ctx.get("return_delay")) or 0.2
-                    if delay > 0 then task.wait(delay) end
+                if startCF then
+                    returnBack(Net, startCF, alive, ctx)
+                end
+                task.wait(0.05)
+            elseif cap then
+                handleCapsule(ctx, alive, cap)
+                task.wait(0.05)
+            else
+                cleanupStale()
+                if pendingReturnCF and now >= pendingReturnAt then
                     if alive() and ctx.isEnabled() and ctx.isAlive() and not Net.isStunned() then
                         Net.setFrozen(false)
                         Net.setNoclip(false)
-                        Net.teleportCFrame(startCF)
+                        Net.teleportCFrame(pendingReturnCF)
                     end
+                    pendingReturnCF = nil
+                    pendingReturnAt = 0
                 end
+                task.wait(math.min(0.5, math.max(0.1, tonumber(ctx.get("interval")) or 0.3)))
             end
         end
     end
@@ -13048,12 +13519,17 @@ function def.onEnable(ctx)
     stats.total = 0
     stats.startAt = os.clock()
     stats.events = {}
+    lastGems = getGems(ctx.net)
     destroyOverlay()
     if ctx.get("show_overlay") ~= false then
         ensureOverlay()
         refreshOverlay(ctx, true)
     end
-    Loop.start(ctx, worker, destroyOverlay)
+    Loop.start(ctx, worker, function()
+        destroyOverlay()
+        ctx.net.setNoclip(false)
+        ctx.net.setFrozen(false)
+    end)
 end
 
 function def.onSettingChanged(ctx, key, value)
@@ -13154,19 +13630,23 @@ end
 return def
 end)
 __define('modules.game.automine', function()
+local Players = game:GetService("Players")
+
 local Loop = require("core.loop")
 local Miner = require("core.miner")
+local Combat = require("core.combat")
 local Blocks = require("core.blocks")
 local Overlay = require("core.overlay")
 local Loc = require("core.locale")
 local Util = require("core.util")
 local Theme = require("core.theme")
+local State = require("core.state")
 
 local def = {
     name = "AutoMine",
     category = "Game",
     presets = true,
-    description = "Ищет выбранные блоки, телепортируется к ним, ломает киркой, подбирает и сдаёт на базу. Есть тихий режим, возврат на плот при отсутствии блоков и оверлей статистики.",
+    description = "Ищет выбранные блоки, телепортируется к ним, ломает киркой, подбирает и сдаёт на базу. Защита от кражи блоков из отдельного списка (телепорт к вору, удары, возврат к блоку и на плот), тихий режим, возврат на плот при отсутствии блоков и оверлей статистики.",
     settings = {
         {
             type = "blockpicker",
@@ -13176,6 +13656,40 @@ local def = {
                 return Blocks.selectionAll()
             end,
         },
+        { type = "toggle", key = "protect", name = "Защита блоков от кражи", default = true },
+        {
+            type = "blockpicker",
+            key = "protect_blocks",
+            name = "Защищаемые блоки (кража)",
+            default = function()
+                return Blocks.newSelection(false)
+            end,
+        },
+        { type = "slider", key = "protect_hits", name = "Ударов по вору", min = 1, max = 5, step = 1, default = 2 },
+        { type = "slider", key = "protect_interval", name = "Интервал ударов", min = 0.05, max = 0.6, step = 0.05, default = 0.15, format = function(v) return string.format("%.2f s", v) end },
+        {
+            type = "dropdown",
+            key = "protect_tool",
+            name = "Оружие защиты",
+            options = function()
+                local Net = require("core.net")
+                local out = { "Авто" }
+                local seen = { ["Авто"] = true }
+                local ok, names = pcall(function() return Net.getAttackNames() end)
+                if ok and type(names) == "table" then
+                    for _, n in ipairs(names) do
+                        if not seen[n] then
+                            seen[n] = true
+                            out[#out + 1] = n
+                        end
+                    end
+                end
+                return out
+            end,
+            default = "Авто",
+        },
+        { type = "slider", key = "protect_range", name = "Радиус поиска вора", min = 20, max = 400, step = 10, default = 120, format = function(v) return tostring(math.floor(v + 0.5)) .. " studs" end },
+        { type = "toggle", key = "protect_notify", name = "Уведомлять о краже", default = true },
         { type = "toggle", key = "only_affordable", name = "Только по карману", default = true },
         { type = "dropdown", key = "sort", name = "Приоритет", options = { "Доход", "Ближайший", "Дешёвый" }, default = "Доход" },
         { type = "slider", key = "interval", name = "Скорость добычи", min = 0.05, max = 0.5, step = 0.01, default = 0.1, format = function(v) return string.format("%.2f s", v) end },
@@ -13199,6 +13713,7 @@ local overlay = nil
 local overlayRefs = nil
 local lastOverlayRefresh = 0
 local lastNoBlockBack = 0
+local lastProtectAt = 0
 local failedUntil = {}
 
 local function fmtUptime(sec)
@@ -13239,13 +13754,27 @@ local function ensureOverlay()
     local totalRow, totalLeft, totalRight = Overlay.row(overlay.body, 1, "Всего блоков", "0")
     local kindsRow, kindsLeft, kindsRight = Overlay.row(overlay.body, 2, "Видов блоков", "0")
     local uptimeRow, uptimeLeft, uptimeRight = Overlay.row(overlay.body, 3, "Аптайм", "00:00")
+    local function addSeparator(order)
+        local sep = Instance.new("Frame")
+        sep.Name = "Separator"
+        sep.BackgroundColor3 = Theme.palette.muted
+        sep.BackgroundTransparency = 0.55
+        sep.BorderSizePixel = 0
+        sep.AnchorPoint = Vector2.new(0.5, 0)
+        sep.Position = UDim2.new(0.5, 0, 0, 0)
+        sep.Size = UDim2.new(1, -12, 0, 1)
+        sep.LayoutOrder = order
+        sep.Parent = overlay.body
+        return sep
+    end
+    addSeparator(4)
     local currentRow = Instance.new("Frame")
     currentRow.Name = "CurrentBlock"
     currentRow.BackgroundColor3 = Theme.palette.card
     currentRow.BackgroundTransparency = 0.2
     currentRow.BorderSizePixel = 0
     currentRow.Size = UDim2.new(1, 0, 0, 38)
-    currentRow.LayoutOrder = 4
+    currentRow.LayoutOrder = 5
     currentRow.Parent = overlay.body
     Util.corner(currentRow, 7)
     local currentCaption = Instance.new("TextLabel")
@@ -13270,6 +13799,7 @@ local function ensureOverlay()
     currentVal.TextTruncate = Enum.TextTruncate.AtEnd
     currentVal.Text = Loc.t("Ожидание")
     currentVal.Parent = currentRow
+    addSeparator(6)
     local _ = totalRow
     local _ = kindsRow
     local _ = uptimeRow
@@ -13295,6 +13825,8 @@ local function currentText()
         return string.format(Loc.t("Ломает: %s"), Loc.t(tostring(name)))
     elseif mode == "pickup" and name then
         return string.format(Loc.t("Подбирает: %s"), Loc.t(tostring(name)))
+    elseif mode == "protect" and name then
+        return string.format(Loc.t("Защита: %s"), Loc.t(tostring(name)))
     elseif mode == "search" then
         return Loc.t("Поиск блоков")
     elseif mode == "deposit" then
@@ -13330,6 +13862,12 @@ refreshOverlay = function(force)
     overlayRefs.uptimeRight.Text = fmtUptime(now - stats.startAt)
     if overlayRefs.currentVal then
         overlayRefs.currentVal.Text = currentText()
+        local mode = stats.currentMode
+        if (mode == "break" or mode == "pickup" or mode == "protect") and stats.currentName then
+            overlayRefs.currentVal.TextColor3 = Blocks.color(stats.currentName)
+        else
+            overlayRefs.currentVal.TextColor3 = Theme.palette.text
+        end
     end
     local wanted = {}
     for i = 1, math.min(10, #sorted) do
@@ -13349,6 +13887,7 @@ refreshOverlay = function(force)
         rec.row.Visible = true
         rec.row.LayoutOrder = 10 + i
         rec.left.Text = Loc.t(entry.name)
+        rec.left.TextColor3 = Blocks.color(entry.name)
         rec.right.Text = "x" .. tostring(entry.count)
     end
 end
@@ -13410,97 +13949,467 @@ local function recordCollected(name)
     stats.byName[name] = (stats.byName[name] or 0) + 1
 end
 
+local function isCarrying(player)
+    local ch = player and player.Character
+    return ch ~= nil and ch:GetAttribute("HeldBlock") == true
+end
+
+local function snapshotAll()
+    local map = {}
+    local lp = Players.LocalPlayer
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= lp and not State.isFriendPlayer(p) then
+            local ch = p.Character
+            local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+            if ch and hum and hum.Health > 0 then
+                map[p] = { wasCarrying = isCarrying(p) }
+            end
+        end
+    end
+    return map
+end
+
+local function refreshSnapshot(pending)
+    pending.snapshot = snapshotAll()
+end
+
+local function findThief(ctx, pending)
+    local origin = pending and pending.pos
+    if not origin then return nil end
+    local range = math.max(10, tonumber(ctx.get("protect_range")) or 120)
+    local lp = Players.LocalPlayer
+    local best, bestScore = nil, math.huge
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= lp and not State.isFriendPlayer(p) and isCarrying(p) then
+            local ch = p.Character
+            local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+            local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+            if hrp and hum and hum.Health > 0 then
+                local d = (hrp.Position - origin).Magnitude
+                local snap = type(pending.snapshot) == "table" and pending.snapshot[p] or nil
+                local score = nil
+                if snap and snap.wasCarrying ~= true then
+                    score = d
+                elseif snap == nil then
+                    score = d + 100000
+                elseif d <= range then
+                    score = d + 1000000
+                end
+                if score and score < bestScore then
+                    best = p
+                    bestScore = score
+                end
+            end
+        end
+    end
+    return best
+end
+
+local function findBrokenFor(pending, pos, radius)
+    local origin = pos or pending.pos
+    if pending.id ~= nil then
+        local byId = Miner.findBlockById(pending.id)
+        if byId and byId.Parent and byId:GetAttribute("Broken") == true then
+            return byId
+        end
+    end
+    if not origin then return nil end
+    local found = Miner.findBrokenBlock({
+        origin = origin,
+        maxDist = radius or 14,
+        onlyAffordable = false,
+        filter = function(b)
+            local n = b:GetAttribute("Name") or b.Name
+            if n ~= pending.name then return false end
+            if pending.id ~= nil then
+                local bid = b:GetAttribute("ID")
+                if bid ~= nil and bid ~= pending.id then return false end
+            end
+            return true
+        end,
+    })
+    return found
+end
+
+local function newPending(ctx, block, name, id, pos, now)
+    local pending = {
+        block = block,
+        name = name,
+        id = id,
+        pos = pos,
+        createdAt = now,
+        untilAt = now + 32,
+        tries = 0,
+        protect = false,
+        snapshot = nil,
+        brokenAt = nil,
+    }
+    local sel = ctx.get("protect_blocks")
+    if ctx.get("protect") ~= false and type(sel) == "table" and Blocks.selectionMatch(sel, name) then
+        pending.protect = true
+        pending.snapshot = snapshotAll()
+    end
+    return pending
+end
+
+local function resolvePendingBlock(pending)
+    local b = pending.block
+    if b and b.Parent then
+        if pending.id == nil or b:GetAttribute("ID") == pending.id or not b:GetAttribute("Block") then
+            return b
+        end
+    end
+    if pending.id ~= nil then
+        local byId = Miner.findBlockById(pending.id)
+        if byId and byId.Parent then return byId end
+    end
+    if pending.brokenAt then
+        return findBrokenFor(pending, pending.pos, 14)
+    end
+    return nil
+end
+
+local function respondToTheft(ctx, alive, pending, thief)
+    local Net = ctx.net
+    local now = os.clock()
+    if now - lastProtectAt < 1.0 then return false end
+    local thiefName = tostring(thief.DisplayName or thief.Name or "?")
+    local blockName = pending.name or "?"
+    local blockPos = pending.pos
+    lastProtectAt = now
+    setCurrent("protect", blockName)
+    if ctx.get("protect_notify") ~= false then
+        local msg = string.format(Loc.t("Защита: %s забрал %s — атака"), thiefName, Loc.t(tostring(blockName)))
+        pcall(function() ctx.notify(msg, "warn") end)
+    end
+
+    local toolName = ctx.get("protect_tool")
+    if toolName == "Авто" or toolName == "" then toolName = nil end
+    local hits = math.max(1, math.min(5, math.floor((tonumber(ctx.get("protect_hits")) or 2) + 0.5)))
+    local interval = math.max(0.05, tonumber(ctx.get("protect_interval")) or 0.15)
+    local tool = Combat.ensureAttackTool(toolName)
+    Net.setFrozen(false)
+    Net.setNoclip(false)
+
+    local attacked = 0
+    for i = 1, hits do
+        if not alive() or not ctx.isEnabled() or not ctx.isAlive() or Net.isStunned() then break end
+        local ch = thief.Character
+        local tr = ch and ch:FindFirstChild("HumanoidRootPart")
+        local th = ch and ch:FindFirstChildOfClass("Humanoid")
+        if not tr or not th or th.Health <= 0 then break end
+        local root = Net.getRoot()
+        local fromPos = (root and root.Position) or blockPos or tr.Position
+        local dir = fromPos - tr.Position
+        dir = Vector3.new(dir.X, 0, dir.Z)
+        if dir.Magnitude < 0.1 then
+            dir = Vector3.new(1, 0, 0)
+        else
+            dir = dir.Unit
+        end
+        local dest = tr.Position + dir * 2.6 + Vector3.new(0, 1.2, 0)
+        Net.setFrozen(false)
+        Net.setNoclip(true)
+        Net.teleport(dest)
+        task.wait(0.03)
+        Net.setNoclip(false)
+        if not tool or not tool.Parent or Net.getEquippedTool() ~= tool then
+            tool = Combat.ensureAttackTool(toolName) or tool
+        end
+        if tool and tool.Parent then
+            local okAtk, hit = pcall(function()
+                return Combat.tryAttack(tool, { root = tr, char = ch }, { rotate = true })
+            end)
+            if okAtk and hit then attacked = attacked + 1 end
+        end
+        if i < hits then task.wait(interval) end
+    end
+    Net.setNoclip(false)
+    if attacked > 0 then task.wait(0.06) end
+
+    local recovered = false
+    if alive() and ctx.isEnabled() and ctx.isAlive() then
+        if blockPos then
+            Net.setFrozen(false)
+            Net.setNoclip(false)
+            Net.teleport(blockPos + Vector3.new(0, 2.4, 0))
+            task.wait(0.06)
+            local target = findBrokenFor(pending, blockPos, 14)
+            if target then
+                local pickAlive = function()
+                    return alive() and ctx.isEnabled() and ctx.isAlive() and not Net.isStunned()
+                end
+                if Miner.pickupBlock(target, pickAlive, 2.2, { quiet = true, stop_on_stun = true }) then
+                    recovered = true
+                    if pending.id ~= nil then failedUntil[pending.id] = nil end
+                end
+            end
+        end
+        if alive() and ctx.isEnabled() and ctx.isAlive() then
+            Net.setNoclip(false)
+            Net.setFrozen(false)
+            if recovered and Net.isHeldBlock() and ctx.get("auto_deposit") ~= false then
+                Miner.deposit(alive, 4)
+            end
+            Net.setNoclip(false)
+            Net.setFrozen(false)
+            pcall(function() Net.teleportToOwnPlot(4) end)
+            Net.setNoclip(false)
+        end
+    end
+
+    if recovered then
+        setCurrent("deposit")
+        if ctx.get("protect_notify") ~= false then
+            local msg = string.format(Loc.t("Защита: блок %s отбит"), Loc.t(tostring(blockName)))
+            pcall(function() ctx.notify(msg, "success") end)
+        end
+    end
+    return recovered
+end
+
 local function worker(ctx, alive)
     local Net = ctx.net
+    local pending = nil
     while alive() do
         syncOverlay(ctx)
+        if ctx.isAlive() then
+            Miner.checkVoid()
+        end
         if not ctx.isAlive() or Net.isStunned() then
             setCurrent("idle")
-            task.wait(0.2)
+            task.wait(0.15)
         elseif Net.isHeldBlock() then
+            pending = nil
             setCurrent("deposit")
             if ctx.get("auto_deposit") ~= false then
                 Miner.deposit(alive, 5)
-                task.wait(0.1)
             else
                 Net.restorePhysics()
-                task.wait(0.3)
             end
+            task.wait(0.08)
         else
+            local now = os.clock()
             local interval = tonumber(ctx.get("interval")) or 0.1
             local quiet = ctx.get("quiet") == true
 
+            Miner.checkVoid()
             Net.setFrozen(false)
             if not quiet then
                 Miner.ensurePickaxe()
             end
-            local block = Miner.findBlock(buildOpts(ctx, quiet, os.clock()))
-            if not block then
+
+            if pending and now >= pending.untilAt then
+                if pending.id ~= nil then failedUntil[pending.id] = now + 6 end
+                pending = nil
+            end
+
+            local havePending = pending ~= nil
+            local block = nil
+            if pending then
+                block = resolvePendingBlock(pending)
+                if block then
+                    pending.block = block
+                    pending.name = block:GetAttribute("Name") or block.Name or pending.name
+                    pending.pos = Net.getBlockPos(block) or pending.pos
+                end
+            end
+            if not block and not havePending then
+                block = Miner.findBlock(buildOpts(ctx, quiet, now))
+            end
+
+            if havePending and not block then
+                setCurrent("search")
+                if pending.protect and pending.brokenAt and alive() and ctx.isAlive() and not Net.isStunned() then
+                    local thief = findThief(ctx, pending)
+                    if thief then
+                        local recovered = respondToTheft(ctx, alive, pending, thief)
+                        if recovered then
+                            recordCollected(pending.name)
+                            refreshOverlay(true)
+                        end
+                    end
+                end
+                if pending.id ~= nil then failedUntil[pending.id] = os.clock() + 4 end
+                pending = nil
+                task.wait(0.12)
+            elseif block then
+                local blockId = block:GetAttribute("ID")
+                local bName = block:GetAttribute("Name") or block.Name or (pending and pending.name) or "?"
+                local lastPos = Net.getBlockPos(block) or (pending and pending.pos)
+                if not pending then
+                    pending = newPending(ctx, block, bName, blockId, lastPos, os.clock())
+                end
+                pending.name = bName
+                pending.id = blockId or pending.id
+                pending.pos = lastPos or pending.pos
+                pending.block = block
+                if pending.protect then
+                    refreshSnapshot(pending)
+                end
+
+                local broken = block.Parent and block:GetAttribute("Broken") == true
+                if not broken and pending.brokenAt then
+                    local rb = findBrokenFor(pending, pending.pos, 14)
+                    if rb then
+                        block = rb
+                        pending.block = rb
+                        pending.pos = Net.getBlockPos(rb) or pending.pos
+                        broken = true
+                    else
+                        pending.brokenAt = nil
+                    end
+                end
+
+                if not broken then
+                    if not quiet then
+                        Miner.positionAtBlock(block, { height = 4, freeze = false })
+                        task.wait(0.05)
+                        Miner.ensurePickaxe()
+                    end
+                    if not alive() then break end
+                    if ctx.isAlive() and not Net.isStunned() then
+                        setCurrent("break", bName)
+                        local aliveBreak = function()
+                            return alive() and ctx.isAlive() and not Net.isStunned()
+                        end
+                        local ok, reason = Miner.breakBlock(block, aliveBreak, interval, 25, quiet)
+                        if not alive() then break end
+                        if ok == false and reason == "no_pickaxe" then
+                            task.wait(0.25)
+                        end
+                        local br = nil
+                        if block.Parent and block:GetAttribute("Broken") == true then
+                            br = block
+                        elseif not block.Parent then
+                            br = findBrokenFor(pending, lastPos or pending.pos, 12)
+                        end
+                        if br then
+                            pending.brokenAt = pending.brokenAt or os.clock()
+                            pending.block = br
+                            pending.name = br:GetAttribute("Name") or br.Name or bName
+                            pending.pos = Net.getBlockPos(br) or pending.pos
+                        elseif block.Parent then
+                            if ok == false and reason == "timeout" then
+                                if pending.id ~= nil then failedUntil[pending.id] = os.clock() + 6 end
+                                pending = nil
+                            end
+                        else
+                            pending.brokenAt = pending.brokenAt or os.clock()
+                            pending.block = nil
+                        end
+                        task.wait(0.05)
+                    else
+                        task.wait(0.06)
+                    end
+                else
+                    if not pending.brokenAt then pending.brokenAt = os.clock() end
+                    local target = block
+                    if not (target and target.Parent and target:GetAttribute("Broken") == true) then
+                        target = findBrokenFor(pending, pending.pos, 16)
+                    end
+                    if target then
+                        pending.block = target
+                        local tpos = Net.getBlockPos(target) or pending.pos
+                        if tpos then pending.pos = tpos end
+                        setCurrent("pickup", bName)
+                        if not quiet and tpos then
+                            Net.setFrozen(false)
+                            Net.setNoclip(false)
+                            Net.teleport(tpos + Vector3.new(0, 3, 0))
+                            task.wait(0.05)
+                        end
+                        if alive() and ctx.isAlive() and not Net.isStunned() then
+                            local pickAlive = function()
+                                return alive() and ctx.isAlive() and not Net.isStunned()
+                            end
+                            local got = Miner.pickupBlock(target, pickAlive, quiet and 3.0 or 3.5, { quiet = quiet, stop_on_stun = true })
+                            if got then
+                                if pending.id ~= nil then failedUntil[pending.id] = nil end
+                                recordCollected(pending.name)
+                                refreshOverlay(true)
+                                pending = nil
+                                if ctx.get("auto_deposit") ~= false then
+                                    setCurrent("deposit")
+                                    Miner.deposit(alive, 5)
+                                end
+                                task.wait(0.08)
+                            elseif alive() and ctx.isAlive() and not Net.isStunned() then
+                                pending.tries = (pending.tries or 0) + 1
+                                local targetGone = not (target and target.Parent)
+                                local thief = nil
+                                if pending.protect then
+                                    local candidate = findThief(ctx, pending)
+                                    if candidate then
+                                        if targetGone then
+                                            thief = candidate
+                                        else
+                                            local cch = candidate.Character
+                                            local crp = cch and cch:FindFirstChild("HumanoidRootPart")
+                                            if crp and pending.pos and (crp.Position - pending.pos).Magnitude <= 12 then
+                                                thief = candidate
+                                            end
+                                        end
+                                    end
+                                end
+                                if thief then
+                                    local recovered = respondToTheft(ctx, alive, pending, thief)
+                                    if recovered then
+                                        recordCollected(pending.name)
+                                        refreshOverlay(true)
+                                    elseif pending.id ~= nil then
+                                        failedUntil[pending.id] = os.clock() + 6
+                                    end
+                                    pending = nil
+                                    task.wait(0.1)
+                                elseif pending.tries >= 2 or targetGone then
+                                    if pending.id ~= nil then failedUntil[pending.id] = os.clock() + 6 end
+                                    pending = nil
+                                    task.wait(0.1)
+                                else
+                                    task.wait(0.08)
+                                end
+                            else
+                                task.wait(0.06)
+                            end
+                        end
+                    else
+                        local handled = false
+                        if pending.protect and ctx.isAlive() and not Net.isStunned() and alive() then
+                            local thief = findThief(ctx, pending)
+                            if thief then
+                                local recovered = respondToTheft(ctx, alive, pending, thief)
+                                if recovered then
+                                    recordCollected(pending.name)
+                                    refreshOverlay(true)
+                                end
+                                handled = true
+                            end
+                        end
+                        if not handled and pending.id ~= nil then
+                            failedUntil[pending.id] = os.clock() + 6
+                        end
+                        pending = nil
+                        task.wait(0.12)
+                    end
+                end
+            else
                 setCurrent("search")
                 if ctx.get("unfreeze_idle") ~= false then
                     Net.restorePhysics()
                 end
                 if ctx.get("back_to_plot_after_no_blocks") ~= false then
-                    local now = os.clock()
-                    if now - lastNoBlockBack >= 1.5 then
-                        lastNoBlockBack = now
+                    local now2 = os.clock()
+                    if now2 - lastNoBlockBack >= 1.5 then
+                        lastNoBlockBack = now2
                         if not nearOwnPlot(Net, 12) then
                             setCurrent("return")
+                            Net.setNoclip(false)
                             Net.teleportToOwnPlot(3)
                         end
                     end
                 end
                 task.wait(0.35)
-            else
-                lastNoBlockBack = 0
-                local bName = block:GetAttribute("Name") or block.Name
-                local lastPos = Net.getBlockPos(block)
-                Miner.ensurePickaxe()
-                if not quiet then
-                    Miner.positionAtBlock(block, { height = 4, freeze = false })
-                    task.wait(0.08)
-                    Miner.ensurePickaxe()
-                end
-                setCurrent("break", bName)
-                local ok = Miner.breakBlock(
-                    block,
-                    function()
-                        return alive() and ctx.isAlive() and not Net.isStunned()
-                    end,
-                    interval,
-                    25,
-                    quiet
-                )
-                if not alive() then break end
-                if ok then
-                    local pos = (block.Parent and Net.getBlockPos(block)) or lastPos
-                    Net.setFrozen(false)
-                    if not quiet then
-                        if pos then
-                            Net.teleport(pos + Vector3.new(0, 3, 0))
-                        else
-                            Miner.positionAtBlock(block, { height = 3, back = 0 })
-                        end
-                        task.wait(0.06)
-                    end
-                    local blockId = block:GetAttribute("ID")
-                    setCurrent("pickup", bName)
-                    local got = Miner.pickupBlock(block, alive, quiet and 3.5 or 5, { quiet = quiet })
-                    if got then
-                        if blockId ~= nil then failedUntil[blockId] = nil end
-                        recordCollected(bName)
-                        refreshOverlay(true)
-                        if ctx.get("auto_deposit") ~= false then
-                            setCurrent("deposit")
-                            Miner.deposit(alive, 5)
-                        end
-                    elseif blockId ~= nil then
-                        failedUntil[blockId] = os.clock() + 6
-                    end
-                    task.wait(0.12)
-                else
-                    task.wait(0.2)
-                end
             end
         end
     end
@@ -13513,6 +14422,7 @@ function def.onEnable(ctx)
     stats.currentMode = "idle"
     stats.currentName = nil
     lastNoBlockBack = 0
+    lastProtectAt = 0
     failedUntil = {}
     destroyOverlay()
     if ctx.get("show_overlay") ~= false then
@@ -13537,6 +14447,7 @@ function def.onDisable(ctx)
     Loop.stop(ctx)
     destroyOverlay()
     ctx.net.restorePhysics()
+    pcall(function() ctx.net.setNoclip(false) end)
 end
 
 return def
@@ -15465,59 +16376,190 @@ end
 
 return def
 end)
-__define('modules.misc.antiafk', function()
-local State = require("core.state")
+__define('modules.misc.antiafkkick', function()
+local Players = game:GetService("Players")
+local Loc = require("core.locale")
+local VirtualUser = nil
+pcall(function() VirtualUser = game:GetService("VirtualUser") end)
 
 local def = {
-    name = "AntiAFK",
+    name = "AntiAfkKick",
     category = "Misc",
-    description = "Не даёт игре выкинуть за AFK: периодически прыгает, если вы стоите на месте и ничего не держите.",
+    description = "Объединённый анти-АФК и анти-кик: реагирует на событие Idled, имитирует ввод (VirtualUser и функции executor), слегка двигает и подпрыгивает персонажа, не давая Roblox выкинуть за 20 минут бездействия.",
     settings = {
-        { type = "timespan", key = "interval", name = "Интервал действия", min = 15, max = 120, default = 45 },
+        { type = "timespan", key = "interval", name = "Интервал активности", min = 15, max = 300, default = 45 },
+        { type = "toggle", key = "on_idled", name = "Реагировать на событие Idled", default = true },
+        { type = "toggle", key = "virtual_user", name = "Имитация ввода (VirtualUser)", default = true },
+        { type = "toggle", key = "executor_input", name = "Функции executor (mouse/keypress)", default = true },
         { type = "toggle", key = "jump", name = "Прыгать при бездействии", default = true },
+        { type = "toggle", key = "micro_move", name = "Микро-движение персонажа", default = true },
         { type = "toggle", key = "even_held", name = "Действовать с блоком в руках", default = false },
+        { type = "toggle", key = "notify", name = "Уведомлять о сбросе Idled", default = false },
     },
 }
 
 local nextAt = 0
 local lastChar = nil
+local lastAction = 0
+local lastIdledNotify = 0
+local step = 0
 local actions = 0
+local idledConn = nil
+
+local function disconnectIdled()
+    if idledConn then
+        pcall(function() idledConn:Disconnect() end)
+        idledConn = nil
+    end
+end
+
+local function safeInput()
+    if VirtualUser then
+        pcall(function() VirtualUser:CaptureController() end)
+    end
+    if type(mousemoverel) == "function" then
+        local dx = (step % 2 == 0) and 2 or -2
+        pcall(mousemoverel, dx, 0)
+    end
+end
+
+local function virtualInput()
+    if not VirtualUser then return end
+    pcall(function() VirtualUser:CaptureController() end)
+    pcall(function()
+        local cam = workspace.CurrentCamera
+        local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+        local dx = ((step % 5) - 2) * 0.7
+        local dy = (((step * 3) % 5) - 2) * 0.5
+        VirtualUser:ClickButton1(Vector2.new(vp.X / 2 + dx, vp.Y / 2 + dy))
+    end)
+    pcall(function() VirtualUser:KeyPress(Enum.KeyCode.Space) end)
+end
+
+local function executorInput()
+    if type(mousemoverel) == "function" then
+        local dx = (step % 2 == 0) and 3 or -3
+        pcall(mousemoverel, dx, 1)
+    end
+    if type(mouse1click) == "function" then
+        pcall(mouse1click)
+    end
+    if type(keypress) == "function" then
+        local ok = pcall(keypress, 0x20)
+        if not ok then
+            pcall(keypress, "space")
+        end
+    end
+end
+
+local function performActivity(ctx, reason, force)
+    local now = os.clock()
+    if not force and now - lastAction < 0.6 then return end
+    lastAction = now
+    actions = actions + 1
+    local Net = ctx.net
+    local held = Net.isHeldBlock()
+    local evenHeld = ctx.get("even_held") == true
+    local allowChar = evenHeld or not held
+
+    if allowChar then
+        if ctx.get("virtual_user") ~= false then
+            virtualInput()
+        end
+        if ctx.get("executor_input") ~= false then
+            executorInput()
+        end
+    else
+        -- С блоком в руках не кликаем, чтобы случайно не активировать инструмент.
+        safeInput()
+    end
+
+    if allowChar and ctx.isAlive() and not Net.isStunned() then
+        local char = Net.getChar()
+        local root = Net.getRoot()
+        local hum = Net.getHum()
+        if char and root and hum and hum.Health > 0 then
+            if ctx.get("micro_move") ~= false and not root.Anchored then
+                step = step + 1
+                local grounded = hum.FloorMaterial ~= Enum.Material.Air
+                if grounded then
+                    local dir = root.CFrame.RightVector
+                    local delta = dir * ((step % 2 == 0) and 0.06 or -0.06)
+                    pcall(function()
+                        char:PivotTo(char:GetPivot() + delta)
+                    end)
+                end
+            end
+            if ctx.get("jump") ~= false and hum.FloorMaterial ~= Enum.Material.Air then
+                pcall(function() hum.Jump = true end)
+            end
+        end
+    end
+
+    if reason == "idled" and ctx.get("notify") == true and now - lastIdledNotify > 10 then
+        lastIdledNotify = now
+        pcall(function() ctx.notify(Loc.t("AntiAfkKick: сброс AFK (Idled)"), "info") end)
+    end
+end
+
+local function bindIdled(ctx)
+    disconnectIdled()
+    local lp = Players.LocalPlayer
+    if not lp then return end
+    local ok = pcall(function()
+        idledConn = lp.Idled:Connect(function()
+            if not ctx.isEnabled() or ctx.get("on_idled") == false then return end
+            local interval = tonumber(ctx.get("interval")) or 45
+            nextAt = os.clock() + interval
+            performActivity(ctx, "idled", true)
+        end)
+    end)
+    if not ok then
+        idledConn = nil
+    end
+end
 
 function def.onEnable(ctx)
-    nextAt = os.clock() + (tonumber(ctx.get("interval")) or 45)
-    lastChar = nil
     actions = 0
+    step = 0
+    lastAction = 0
+    lastIdledNotify = 0
+    lastChar = nil
+    nextAt = os.clock() + (tonumber(ctx.get("interval")) or 45)
+    bindIdled(ctx)
+    if ctx.isAlive() then
+        performActivity(ctx, "enable", true)
+    end
 end
 
 function def.onTick(ctx, dt)
-    local Net = ctx.net
-    if not Net.isAlive() or Net.isStunned() then return end
-    if not ctx.get("even_held") and Net.isHeldBlock() then
-        return
+    if not idledConn then
+        bindIdled(ctx)
     end
+    local Net = ctx.net
+    if not ctx.isAlive() or Net.isStunned() then return end
+    local interval = tonumber(ctx.get("interval")) or 45
     local char = Net.getChar()
     if char ~= lastChar then
         lastChar = char
-        nextAt = os.clock() + (tonumber(ctx.get("interval")) or 45)
+        nextAt = os.clock() + interval
         return
     end
     local hum = Net.getHum()
     local root = Net.getRoot()
     if not hum or not root then return end
     if hum.MoveDirection and hum.MoveDirection.Magnitude > 0.1 then
-
-        nextAt = os.clock() + (tonumber(ctx.get("interval")) or 45)
+        nextAt = os.clock() + interval
         return
     end
     local now = os.clock()
     if now < nextAt then return end
-    nextAt = now + (tonumber(ctx.get("interval")) or 45)
-    if ctx.get("jump") ~= false then
-        pcall(function()
-            hum.Jump = true
-        end)
-        actions = actions + 1
-    end
+    nextAt = now + interval
+    performActivity(ctx, "periodic", false)
+end
+
+function def.onDisable(ctx)
+    disconnectIdled()
 end
 
 return def
@@ -15742,65 +16784,6 @@ end
 function def.onDisable(ctx)
     lastSafe = nil
     lastChar = nil
-end
-
-return def
-end)
-__define('modules.misc.antikick', function()
-local Players = game:GetService("Players")
-local VirtualUser = nil
-pcall(function() VirtualUser = game:GetService("VirtualUser") end)
-
-local def = {
-    name = "AntiKick",
-    category = "Misc",
-    description = "Не даёт выкинуть за AFK: имитирует активность и слегка двигает персонажа.",
-    settings = {
-        { type = "timespan", key = "interval", name = "Интервал активности", min = 15, max = 300, default = 60 },
-        { type = "toggle", key = "micro_move", name = "Микро-движение персонажа", default = true },
-    },
-}
-
-local nextAt = 0
-local step = 0
-
-local function tickActivity(ctx)
-    local Net = ctx.net
-
-    if VirtualUser then
-        pcall(function() VirtualUser:CaptureController() end)
-        pcall(function()
-            local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
-            VirtualUser:ClickButton1(Vector2.new(vp.X / 2, vp.Y / 2))
-        end)
-        pcall(function() VirtualUser:KeyPress(Enum.KeyCode.Space) end)
-    end
-
-    if ctx.get("micro_move") ~= false and ctx.isAlive() and not ctx.net.isStunned() then
-        local root = Net.getRoot()
-        local char = Net.getChar()
-        if root and char and not root.Anchored then
-            step = step + 1
-            local delta = (step % 2 == 0) and Vector3.new(0.05, 0, 0) or Vector3.new(-0.05, 0, 0)
-            pcall(function() char:PivotTo(char:GetPivot() + delta) end)
-        end
-    end
-end
-
-function def.onEnable(ctx)
-    nextAt = 0
-
-    tickActivity(ctx)
-    nextAt = os.clock() + (tonumber(ctx.get("interval")) or 60)
-end
-
-function def.onTick(ctx, dt)
-    local now = os.clock()
-    if now < nextAt then return end
-    nextAt = now + (tonumber(ctx.get("interval")) or 60)
-    if ctx.isAlive() then
-        tickActivity(ctx)
-    end
 end
 
 return def
@@ -32410,11 +33393,243 @@ function M.applyColorSpec(obj, raw, fallback)
     return spec
 end
 
+function M.makeBlockPreview(parent, opts)
+    opts = opts or {}
+    local Blocks = require("core.blocks")
+    local RunService = game:GetService("RunService")
+    local vpf = Instance.new("ViewportFrame")
+    vpf.Name = "BlockPreview"
+    vpf.BackgroundColor3 = opts.background or Theme.palette.input
+    vpf.BackgroundTransparency = opts.backgroundTransparency or 0.2
+    vpf.BorderSizePixel = 0
+    vpf.ClipsDescendants = true
+    vpf.Size = opts.size or UDim2.fromOffset(32, 32)
+    if opts.position then vpf.Position = opts.position end
+    vpf.ZIndex = opts.zIndex or 3
+    vpf.Active = false
+    pcall(function() vpf.Interactable = false end)
+    Util.corner(vpf, opts.radius or 6)
+    Util.stroke(vpf, Theme.palette.border, 1, 0.35)
+    if parent then vpf.Parent = parent end
+    pcall(function()
+        vpf.Ambient = Color3.fromRGB(165, 165, 175)
+        vpf.LightColor = Color3.fromRGB(255, 255, 255)
+        vpf.LightDirection = Vector3.new(-0.6, -1.2, -0.8)
+    end)
+
+    local world = Instance.new("WorldModel")
+    world.Name = "PreviewWorld"
+    world.Parent = vpf
+
+    local blockName = opts.blockName or opts.name or ""
+    local item = Blocks.get(blockName)
+    local template = nil
+    pcall(function()
+        local RS = game:GetService("ReplicatedStorage")
+        local assets = RS:FindFirstChild("Assets")
+        local blocks = assets and assets:FindFirstChild("Blocks")
+        if not blocks then return end
+        local rarity = item and item.rarity
+        if rarity then
+            local folder = blocks:FindFirstChild(rarity)
+            if folder then template = folder:FindFirstChild(blockName) end
+        end
+        if not template then
+            for _, folder in ipairs(blocks:GetChildren()) do
+                local m = folder:FindFirstChild(blockName)
+                if m then template = m; break end
+            end
+        end
+        if not template then
+            local ok, m = pcall(function() return blocks:FindFirstChild(blockName, true) end)
+            if ok then template = m end
+        end
+    end)
+
+    local rawStart = opts.color
+    if rawStart == nil then rawStart = item and Blocks.colorToTable(item.color) or nil end
+    local function toSpec(raw)
+        if raw == nil then return nil end
+        if typeof(raw) == "Color3" then
+            return Blocks.normalizeColorSpec({ r = raw.R, g = raw.G, b = raw.B })
+        end
+        return Blocks.normalizeColorSpec(raw)
+    end
+    local spec = toSpec(rawStart) or { r = 1, g = 1, b = 1 }
+
+    local model = nil
+    local cloned = nil
+    if template and (template:IsA("Model") or template:IsA("BasePart")) then
+        local okClone, c = pcall(function() return template:Clone() end)
+        if okClone and c then cloned = c end
+    end
+    if not cloned then
+        local part = Instance.new("Part")
+        part.Name = "PreviewFallback"
+        part.Anchored = true
+        part.CanCollide = false
+        part.Size = Vector3.new(2, 2, 2)
+        part.Material = Enum.Material.SmoothPlastic
+        part.Color = Blocks.color(blockName)
+        cloned = part
+    end
+
+    if cloned:IsA("Model") then
+        model = cloned
+        model.Name = "PreviewModel"
+        model.Parent = world
+    else
+        local holder = Instance.new("Model")
+        holder.Name = "PreviewModel"
+        holder.PrimaryPart = cloned
+        cloned.Parent = holder
+        model = holder
+        model.Parent = world
+    end
+    pcall(function() model:PivotTo(CFrame.new(0, 0, 0)) end)
+
+    local function applyRotation(angle)
+        local cf = CFrame.new(0, 0, 0) * CFrame.Angles(0, 0.785398 + angle, 0)
+        local ok = pcall(function() model:PivotTo(cf) end)
+        if not ok then
+            for _, part in ipairs(model:GetDescendants()) do
+                if part:IsA("BasePart") then
+                    pcall(function()
+                        part.CFrame = cf * (part.CFrame - part.CFrame.Position)
+                    end)
+                end
+            end
+        end
+    end
+    applyRotation(0)
+
+    local bboxCF, bboxSize
+    local okBB, cfBB, szBB = pcall(function() return model:GetBoundingBox() end)
+    if okBB and typeof(cfBB) == "CFrame" and typeof(szBB) == "Vector3" then
+        bboxCF, bboxSize = cfBB, szBB
+    else
+        local minP = Vector3.new(math.huge, math.huge, math.huge)
+        local maxP = Vector3.new(-math.huge, -math.huge, -math.huge)
+        for _, part in ipairs(model:GetDescendants()) do
+            if part:IsA("BasePart") then
+                local p = part.Position
+                local h = part.Size * 0.5
+                minP = Vector3.new(math.min(minP.X, p.X - h.X), math.min(minP.Y, p.Y - h.Y), math.min(minP.Z, p.Z - h.Z))
+                maxP = Vector3.new(math.max(maxP.X, p.X + h.X), math.max(maxP.Y, p.Y + h.Y), math.max(maxP.Z, p.Z + h.Z))
+            end
+        end
+        if minP.X == math.huge then
+            minP = Vector3.new(-1, -1, -1)
+            maxP = Vector3.new(1, 1, 1)
+        end
+        bboxCF = CFrame.new((minP + maxP) * 0.5)
+        bboxSize = maxP - minP
+    end
+    local center = bboxCF.Position
+    local maxDim = math.max(bboxSize.X, bboxSize.Y, bboxSize.Z, 0.5)
+    local camera = Instance.new("Camera")
+    camera.Name = "PreviewCamera"
+    camera.FieldOfView = 38
+    camera.CFrame = CFrame.lookAt(
+        center + Vector3.new(maxDim * 0.85, maxDim * 0.65, maxDim * 1.75),
+        center
+    )
+    camera.Parent = vpf
+    vpf.CurrentCamera = camera
+
+    local highlight = Instance.new("Highlight")
+    highlight.Name = "PreviewESP"
+    highlight.Adornee = model
+    highlight.FillTransparency = 0.62
+    highlight.OutlineTransparency = 0
+    pcall(function() highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop end)
+    highlight.Parent = world
+
+    local glowParts = {}
+    for _, src in ipairs(model:GetDescendants()) do
+        if src:IsA("BasePart") then
+            local glow = Instance.new("Part")
+            glow.Name = "PreviewGlow"
+            glow.Anchored = true
+            glow.CanCollide = false
+            glow.CanQuery = false
+            glow.CanTouch = false
+            glow.Massless = true
+            glow.Material = Enum.Material.Neon
+            glow.Transparency = 0.74
+            glow.Size = src.Size * 1.08 + Vector3.new(0.05, 0.05, 0.05)
+            glow.CFrame = src.CFrame
+            glow.Color = Color3.new(1, 1, 1)
+            glow.Parent = model
+            glowParts[#glowParts + 1] = glow
+        end
+    end
+
+    local renderConn = nil
+    local function currentColor()
+        local ok, c = pcall(function() return Blocks.colorAtTable(spec, os.clock()) end)
+        if ok and typeof(c) == "Color3" then return c end
+        return Color3.new(1, 1, 1)
+    end
+    local function paint()
+        local c = currentColor()
+        highlight.FillColor = c
+        highlight.OutlineColor = c
+        for _, glow in ipairs(glowParts) do
+            if glow.Parent then glow.Color = c end
+        end
+    end
+    paint()
+
+    local api = {}
+    function api.setColor(raw)
+        local nextSpec = toSpec(raw)
+        if nextSpec then spec = nextSpec end
+        paint()
+    end
+    function api.getFrame()
+        return vpf
+    end
+    function api.destroy()
+        if renderConn then
+            pcall(function() renderConn:Disconnect() end)
+            renderConn = nil
+        end
+        pcall(function() vpf:Destroy() end)
+    end
+    if opts.animate == true then
+        local spin = opts.spin ~= false
+        local startAt = os.clock()
+        renderConn = RunService.RenderStepped:Connect(function()
+            if not vpf.Parent then
+                if renderConn then
+                    pcall(function() renderConn:Disconnect() end)
+                    renderConn = nil
+                end
+                return
+            end
+            if spec.gradient then paint() end
+            if spin and model and model.Parent then
+                applyRotation((os.clock() - startAt) * 0.7)
+            end
+        end)
+        vpf.Destroying:Connect(function()
+            if renderConn then
+                pcall(function() renderConn:Disconnect() end)
+                renderConn = nil
+            end
+        end)
+    end
+    return vpf, api
+end
+
 function M.buildColorPanel(parent, anchor, opts)
     opts = opts or {}
     local Blocks = require("core.blocks")
     local allowGradient = opts.allowGradient ~= false
     local onClose = opts.onClose
+    local previewBlock = opts.blockName or opts.previewBlock
+    local hasBlockPreview = type(previewBlock) == "string" and previewBlock ~= ""
 
     local state = {
         gradient = false,
@@ -32458,7 +33673,8 @@ function M.buildColorPanel(parent, anchor, opts)
     M.sink(blocker)
     blocker.Parent = wrapper
 
-    local W, H = 276, 408
+    local extraY = hasBlockPreview and 62 or 0
+    local W, H = 276, 408 + extraY
     local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
     local pAbs = parent.AbsolutePosition or Vector2.new(0, 0)
     local ax = anchor.AbsolutePosition.X - pAbs.X
@@ -32523,12 +33739,34 @@ function M.buildColorPanel(parent, anchor, opts)
     local preview = mk("Frame", {
         Name = "Preview",
         BorderSizePixel = 0,
-        Position = UDim2.fromOffset(12, 32),
-        Size = UDim2.fromOffset(W - 24, 26),
+        Position = UDim2.fromOffset(hasBlockPreview and 110 or 12, hasBlockPreview and 30 or 32),
+        Size = hasBlockPreview and UDim2.fromOffset(W - 24 - 98, 90) or UDim2.fromOffset(W - 24, 26),
         ClipsDescendants = true,
     })
     Util.corner(preview, 8)
     Util.stroke(preview, Color3.new(1, 1, 1), 1, 0.55)
+
+    local blockPreviewApi = nil
+    if hasBlockPreview then
+        local initRaw
+        if state.gradient then
+            local stopsT = {}
+            for i, c in ipairs(state.stops) do stopsT[i] = colorToTable(c) end
+            initRaw = { gradient = true, stops = stopsT, speed = state.speed }
+        else
+            initRaw = colorToTable(state.color)
+        end
+        local _, api = M.makeBlockPreview(pal, {
+            blockName = previewBlock,
+            size = UDim2.fromOffset(90, 90),
+            position = UDim2.fromOffset(12, 30),
+            zIndex = 3,
+            animate = true,
+            background = Theme.palette.input,
+            color = initRaw,
+        })
+        blockPreviewApi = api
+    end
 
     local function tabButton(text, x, w)
         local b = mk("TextButton", {
@@ -32539,7 +33777,7 @@ function M.buildColorPanel(parent, anchor, opts)
             Font = Theme.fonts.bold,
             TextSize = 10,
             TextColor3 = Theme.palette.subtext,
-            Position = UDim2.fromOffset(x, 64),
+            Position = UDim2.fromOffset(x, 64 + extraY),
             Size = UDim2.fromOffset(w, 24),
         })
         Util.corner(b, 7)
@@ -32553,7 +33791,7 @@ function M.buildColorPanel(parent, anchor, opts)
     local stopBar = mk("Frame", {
         Name = "StopBar",
         BackgroundTransparency = 1,
-        Position = UDim2.fromOffset(12, 94),
+        Position = UDim2.fromOffset(12, 94 + extraY),
         Size = UDim2.fromOffset(W - 24 - 52, 24),
     })
     local solidHint = mk("TextLabel", {
@@ -32563,7 +33801,7 @@ function M.buildColorPanel(parent, anchor, opts)
         TextSize = 10,
         TextColor3 = Theme.palette.muted,
         TextXAlignment = Enum.TextXAlignment.Left,
-        Position = UDim2.fromOffset(12, 96),
+        Position = UDim2.fromOffset(12, 96 + extraY),
         Size = UDim2.fromOffset(W - 24, 20),
     })
 
@@ -32580,7 +33818,7 @@ function M.buildColorPanel(parent, anchor, opts)
         Font = Theme.fonts.bold,
         TextSize = 15,
         TextColor3 = Theme.accent.b,
-        Position = UDim2.fromOffset(W - 56, 94),
+        Position = UDim2.fromOffset(W - 56, 94 + extraY),
         Size = UDim2.fromOffset(20, 24),
     })
     Util.corner(addStop, 6)
@@ -32595,7 +33833,7 @@ function M.buildColorPanel(parent, anchor, opts)
         Font = Theme.fonts.bold,
         TextSize = 15,
         TextColor3 = Theme.palette.subtext,
-        Position = UDim2.fromOffset(W - 32, 94),
+        Position = UDim2.fromOffset(W - 32, 94 + extraY),
         Size = UDim2.fromOffset(20, 24),
     })
     Util.corner(delStop, 6)
@@ -32706,7 +33944,7 @@ function M.buildColorPanel(parent, anchor, opts)
             applyHSV(true)
         end,
     })
-    hSlider.Position = UDim2.fromOffset(12, 124)
+    hSlider.Position = UDim2.fromOffset(12, 124 + extraY)
     hSlider.Size = UDim2.fromOffset(W - 24, 34)
     hSlider.ZIndex = 3
 
@@ -32721,7 +33959,7 @@ function M.buildColorPanel(parent, anchor, opts)
             applyHSV(true)
         end,
     })
-    sSlider.Position = UDim2.fromOffset(12, 158)
+    sSlider.Position = UDim2.fromOffset(12, 158 + extraY)
     sSlider.Size = UDim2.fromOffset(W - 24, 34)
     sSlider.ZIndex = 3
 
@@ -32736,7 +33974,7 @@ function M.buildColorPanel(parent, anchor, opts)
             applyHSV(true)
         end,
     })
-    vSlider.Position = UDim2.fromOffset(12, 192)
+    vSlider.Position = UDim2.fromOffset(12, 192 + extraY)
     vSlider.Size = UDim2.fromOffset(W - 24, 34)
     vSlider.ZIndex = 3
 
@@ -32747,7 +33985,7 @@ function M.buildColorPanel(parent, anchor, opts)
         TextSize = 10,
         TextColor3 = Theme.palette.muted,
         TextXAlignment = Enum.TextXAlignment.Left,
-        Position = UDim2.fromOffset(12, 230),
+        Position = UDim2.fromOffset(12, 230 + extraY),
         Size = UDim2.fromOffset(34, 26),
     })
 
@@ -32758,7 +33996,7 @@ function M.buildColorPanel(parent, anchor, opts)
         padding = 9,
         size = UDim2.fromOffset(W - 24 - 38, 26),
     })
-    hexBox.Position = UDim2.fromOffset(50, 230)
+    hexBox.Position = UDim2.fromOffset(50, 230 + extraY)
     hexBox.ZIndex = 3
     hexBox.Focused:Connect(function() hexFocused = true end)
     hexBox.FocusLost:Connect(function()
@@ -32793,7 +34031,7 @@ function M.buildColorPanel(parent, anchor, opts)
 
     local grid = mk("Frame", {
         BackgroundTransparency = 1,
-        Position = UDim2.fromOffset(12, 262),
+        Position = UDim2.fromOffset(12, 262 + extraY),
         Size = UDim2.fromOffset(W - 24, 58),
     })
     local gl = Instance.new("UIGridLayout")
@@ -32830,7 +34068,7 @@ function M.buildColorPanel(parent, anchor, opts)
             refresh(true, false)
         end,
     })
-    speedSlider.Position = UDim2.fromOffset(12, 326)
+    speedSlider.Position = UDim2.fromOffset(12, 326 + extraY)
     speedSlider.Size = UDim2.fromOffset(W - 24, 34)
     speedSlider.ZIndex = 3
 
@@ -32843,7 +34081,7 @@ function M.buildColorPanel(parent, anchor, opts)
             if onClose then pcall(onClose) end
         end,
     })
-    doneBtn.Position = UDim2.fromOffset(12, 366)
+    doneBtn.Position = UDim2.fromOffset(12, 366 + extraY)
     doneBtn.ZIndex = 3
 
     local resetBtn = M.button(pal, {
@@ -32858,7 +34096,7 @@ function M.buildColorPanel(parent, anchor, opts)
             refresh(true, true)
         end,
     })
-    resetBtn.Position = UDim2.fromOffset(12 + math.floor((W - 24 - 8) / 2) + 8, 366)
+    resetBtn.Position = UDim2.fromOffset(12 + math.floor((W - 24 - 8) / 2) + 8, 366 + extraY)
     resetBtn.ZIndex = 3
 
     local function styleTab(btn, active)
@@ -32886,6 +34124,15 @@ function M.buildColorPanel(parent, anchor, opts)
             })
         else
             M.applyColorSpec(preview, colorToTable(state.color))
+        end
+        if blockPreviewApi then
+            if state.gradient then
+                local stopTables = {}
+                for i, c in ipairs(state.stops) do stopTables[i] = colorToTable(c) end
+                blockPreviewApi.setColor({ gradient = true, stops = stopTables, speed = state.speed })
+            else
+                blockPreviewApi.setColor(colorToTable(state.color))
+            end
         end
         styleTab(modeSolid, not state.gradient)
         styleTab(modeGrad, state.gradient)
@@ -32958,6 +34205,7 @@ function M.openColorPicker(anchor, opts)
         value = opts.value,
         default = opts.default,
         title = opts.title,
+        blockName = opts.blockName or opts.previewBlock,
         allowGradient = opts.allowGradient,
         onChange = opts.onChange,
         onClose = function()
@@ -32993,6 +34241,7 @@ function M.colorPicker(parent, opts)
         M.openColorPicker(btn, {
             value = value,
             title = opts.title or "ЦВЕТ",
+            blockName = opts.blockName or opts.previewBlock,
             allowGradient = opts.allowGradient,
             onChange = function(spec)
                 value = spec
@@ -33332,6 +34581,9 @@ function M.openBlockPicker(anchor, opts)
         ref.checkBox.BackgroundTransparency = selected and 0.55 or 0
         local custom = type(value.colors) == "table" and value.colors[name] or nil
         M.applyColorSpec(ref.swatch, custom, Blocks.colorToTable(item.color))
+        if ref.previewApi then
+            ref.previewApi.setColor(custom or Blocks.colorToTable(item.color))
+        end
         local shownColor = custom and (Blocks.colorAtTable(custom, 0) or item.color) or item.color
         ref.meta.TextColor3 = shownColor
         ref.row.BackgroundTransparency = selected and 0.55 or 0.25
@@ -33380,6 +34632,7 @@ function M.openBlockPicker(anchor, opts)
         local panel = M.buildColorPanel(holder, swatch, {
             value = current,
             title = "ЦВЕТ: " .. string.upper(name),
+            blockName = name,
             allowGradient = true,
             onChange = function(spec)
                 setCustomColor(name, spec)
@@ -33434,15 +34687,26 @@ function M.openBlockPicker(anchor, opts)
                     zIndex = 15,
                 })
 
+                local previewFrame, previewApi = M.makeBlockPreview(row, {
+                    blockName = item.name,
+                    size = UDim2.fromOffset(30, 30),
+                    position = UDim2.fromOffset(28, 1),
+                    zIndex = 14,
+                    background = Theme.palette.input,
+                    color = (type(value.colors) == "table" and value.colors[item.name]) or Blocks.colorToTable(item.color),
+                    animate = false,
+                })
+                previewFrame.Name = "BlockPreview"
+
                 local swatch = Instance.new("TextButton")
                 swatch.Name = "ColorSwatch"
                 swatch.Text = ""
                 swatch.AutoButtonColor = false
                 swatch.BackgroundColor3 = item.color
                 swatch.BorderSizePixel = 0
-                swatch.Position = UDim2.fromOffset(30, 6)
+                swatch.Position = UDim2.fromOffset(64, 6)
                 swatch.Size = UDim2.fromOffset(20, 20)
-                swatch.ZIndex = 15
+                swatch.ZIndex = 16
                 swatch.Parent = row
                 Util.corner(swatch, 5)
                 Util.stroke(swatch, Color3.new(1, 1, 1), 1, 0.5)
@@ -33458,9 +34722,9 @@ function M.openBlockPicker(anchor, opts)
                 nameLabel.TextColor3 = Theme.palette.text
                 nameLabel.TextXAlignment = Enum.TextXAlignment.Left
                 nameLabel.TextTruncate = Enum.TextTruncate.AtEnd
-                nameLabel.Position = UDim2.fromOffset(58, 0)
-                nameLabel.Size = UDim2.new(1, -58 - (showLabels and 162 or 118), 1, 0)
-                nameLabel.ZIndex = 14
+                nameLabel.Position = UDim2.fromOffset(92, 0)
+                nameLabel.Size = UDim2.new(1, -92 - (showLabels and 162 or 118), 1, 0)
+                nameLabel.ZIndex = 15
                 nameLabel.Parent = row
 
                 local labelBtn = nil
@@ -33516,7 +34780,7 @@ function M.openBlockPicker(anchor, opts)
                     setSelected(item.name, not Blocks.selectionMatch(value, item.name))
                 end)
 
-                rowRefs[item.name] = { row = row, check = check, checkBox = checkBox, swatch = swatch, meta = meta, labelBtn = labelBtn, item = item }
+                rowRefs[item.name] = { row = row, check = check, checkBox = checkBox, swatch = swatch, meta = meta, labelBtn = labelBtn, item = item, previewFrame = previewFrame, previewApi = previewApi }
                 refreshRow(item.name)
             end
         end
