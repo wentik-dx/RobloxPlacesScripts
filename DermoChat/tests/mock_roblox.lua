@@ -297,6 +297,12 @@ InstanceMethods.FindFirstChild = function(self, name, recursive)
     end
     return nil
 end
+InstanceMethods.CaptureFocus = function(self)
+    rawset(self, "_focused", true)
+end
+InstanceMethods.ReleaseFocus = function(self)
+    rawset(self, "_focused", false)
+end
 InstanceMethods.WaitForChild = function(self, name)
     local found = InstanceMethods.FindFirstChild(self, name)
     if not found then

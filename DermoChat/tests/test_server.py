@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import pathlib
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -81,6 +82,9 @@ class ServerTestCase(unittest.TestCase):
         self.assertTrue(data["ok"])
         self.assertEqual(data["name"], "Dermo")
         self.assertTrue(data["robloxOffline"])
+        self.assertEqual(data["version"], "26.2")
+        for feature in ("reply", "delete", "search", "typing", "emoji", "i18n", "icons"):
+            self.assertIn(feature, data["features"])
 
         status, data = self.api("GET", "/api/bootstrap")
         self.assertEqual(status, 401)
@@ -96,6 +100,9 @@ class ServerTestCase(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(data["token"])
         token = data["token"]
+        boot = self.ok("GET", "/api/bootstrap", token=token)
+        self.assertEqual(boot["features"], server.FEATURES)
+        self.assertEqual(boot["typing"], [])
         self.ok("POST", "/api/leave", token=token, body={})
         status, _ = self.api("GET", "/api/bootstrap", token=token)
         self.assertEqual(status, 401)
@@ -321,6 +328,215 @@ class ServerTestCase(unittest.TestCase):
         status, _ = self.api("POST", "/api/groups/leave", token=c, body={"groupId": group2["id"]})
         self.assertEqual(status, 403)
         self.assertTrue(b)
+
+    def test_reply_delete_search_and_message_get(self):
+        a = self.join(1001, "Alice", "Алиса")
+        b = self.join(1002, "Bob", "Боб")
+        c = self.join(1003, "Carol", "Кэрол")
+        root = self.ok(
+            "POST",
+            "/api/messages",
+            token=a,
+            body={"channel": "global", "text": "root message 100% searchable"},
+        )["message"]
+        self.assertIsNone(root["replyTo"])
+        self.assertFalse(root["deleted"])
+        self.assertIsNone(root["deletedAt"])
+        self.assertFalse(root["edits"] if "edits" in root else False)
+
+        # Reply is serialized with target author/text and delivered in poll events.
+        reply = self.ok(
+            "POST",
+            "/api/messages",
+            token=b,
+            body={"channel": "global", "text": "answer to root", "replyTo": root["id"]},
+        )["message"]
+        self.assertEqual(reply["replyTo"]["id"], root["id"])
+        self.assertEqual(reply["replyTo"]["author"]["id"], 1001)
+        self.assertEqual(reply["replyTo"]["author"]["username"], "Alice")
+        self.assertEqual(reply["replyTo"]["text"], root["text"])
+        self.assertFalse(reply["replyTo"]["deleted"])
+        poll_a = self.ok("GET", "/api/poll?since=0&placeId=10&jobId=job1&tz=0", token=a)
+        reply_events = [
+            e for e in poll_a["events"]
+            if e["type"] == "message" and e["payload"]["message"]["id"] == reply["id"]
+        ]
+        self.assertEqual(len(reply_events), 1)
+        self.assertEqual(reply_events[0]["payload"]["message"]["replyTo"]["id"], root["id"])
+
+        # Reply validation errors.
+        status, data = self.api(
+            "POST", "/api/messages", token=b, body={"channel": "global", "text": "x", "replyTo": "abc"}
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(data["error"], "Некорректный replyTo")
+        status, data = self.api(
+            "POST", "/api/messages", token=b, body={"channel": "global", "text": "x", "replyTo": True}
+        )
+        self.assertEqual(status, 400)
+        status, data = self.api(
+            "POST", "/api/messages", token=b, body={"channel": "global", "text": "x", "replyTo": 999999}
+        )
+        self.assertEqual(status, 404)
+        self.assertEqual(data["error"], "Сообщение для ответа не найдено")
+        status, data = self.api(
+            "POST", "/api/messages", token=b, body={"channel": "global", "text": "x", "replyTo": 0}
+        )
+        self.assertEqual(status, 400)
+        dm = self.ok(
+            "POST", "/api/messages", token=a, body={"channel": "dm:1001:1002", "text": "private"}
+        )["message"]
+        status, data = self.api(
+            "POST", "/api/messages", token=b, body={"channel": "global", "text": "x", "replyTo": dm["id"]}
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(data["error"], "Ответ возможен только в том же канале")
+
+        # Message get endpoint + permissions.
+        got = self.ok("GET", f"/api/message?messageId={reply['id']}", token=b)["message"]
+        self.assertEqual(got["text"], "answer to root")
+        self.assertEqual(got["replyTo"]["id"], root["id"])
+        status, _ = self.api("GET", f"/api/message?messageId={dm['id']}", token=c)
+        self.assertEqual(status, 403)
+        status, _ = self.api("GET", "/api/message?messageId=999999", token=a)
+        self.assertEqual(status, 404)
+
+        # Delete permissions, soft delete state, event and dependent errors.
+        status, data = self.api("POST", "/api/messages/delete", token=b, body={"messageId": root["id"]})
+        self.assertEqual(status, 403)
+        self.assertEqual(data["error"], "Удалять можно только свои сообщения")
+        self.ok("POST", "/api/messages/react", token=b, body={"messageId": root["id"], "emoji": "🔥"})
+        poll_c = self.ok("GET", "/api/poll?since=0&placeId=10&jobId=job1&tz=0", token=c)
+        cursor_c = poll_c["cursor"]
+        deleted = self.ok("POST", "/api/messages/delete", token=a, body={"messageId": root["id"]})["message"]
+        self.assertTrue(deleted["deleted"])
+        self.assertEqual(deleted["text"], "")
+        self.assertIsNotNone(deleted["deletedAt"])
+        self.assertEqual(deleted["reactions"], {})
+        self.assertEqual(deleted["mentions"], [])
+        self.assertIsNone(deleted["replyTo"])
+        # Idempotent second delete returns same state.
+        deleted_again = self.ok("POST", "/api/messages/delete", token=a, body={"messageId": root["id"]})["message"]
+        self.assertTrue(deleted_again["deleted"])
+        poll_c2 = self.ok("GET", f"/api/poll?since={cursor_c}&placeId=10&jobId=job1&tz=0", token=c)
+        types = [e["type"] for e in poll_c2["events"]]
+        self.assertIn("message_delete", types)
+        del_ev = [e for e in poll_c2["events"] if e["type"] == "message_delete"][0]
+        self.assertTrue(del_ev["payload"]["message"]["deleted"])
+        # Reply target now serializes as deleted; reply itself still resolves.
+        history = self.ok("GET", "/api/history?channel=global&limit=10", token=a)
+        by_id = {m["id"]: m for m in history["messages"]}
+        self.assertTrue(by_id[root["id"]]["deleted"])
+        self.assertEqual(by_id[root["id"]]["text"], "")
+        self.assertTrue(by_id[reply["id"]]["replyTo"]["deleted"])
+        self.assertEqual(by_id[reply["id"]]["replyTo"]["text"], "")
+        # Cannot edit, react or reply to a deleted message.
+        status, data = self.api("POST", "/api/messages/edit", token=a, body={"messageId": root["id"], "text": "z"})
+        self.assertEqual(status, 400)
+        self.assertEqual(data["error"], "Сообщение удалено")
+        status, data = self.api("POST", "/api/messages/react", token=b, body={"messageId": root["id"], "emoji": "🔥"})
+        self.assertEqual(status, 400)
+        self.assertEqual(data["error"], "Сообщение удалено")
+        status, data = self.api(
+            "POST", "/api/messages", token=b, body={"channel": "global", "text": "late", "replyTo": root["id"]}
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(data["error"], "Нельзя ответить на удалённое сообщение")
+        status, _ = self.api("POST", "/api/messages/delete", token=a, body={"messageId": 999999})
+        self.assertEqual(status, 404)
+
+        # Search finds live messages only and escapes wildcards.
+        found = self.ok("GET", "/api/search?channel=global&q=searchable", token=c)
+        self.assertEqual(found["count"], 0)
+        self.assertEqual(found["results"], [])
+        found_reply = self.ok("GET", "/api/search?channel=global&q=ANSWER", token=c)
+        self.assertEqual(found_reply["count"], 1)
+        self.assertEqual(found_reply["results"][0]["id"], reply["id"])
+        pct = self.ok("GET", "/api/search?channel=global&q=%25", token=c)
+        self.assertEqual(pct["count"], 0)
+        self.ok(
+            "POST", "/api/messages", token=b, body={"channel": "global", "text": "100% literal percent"}
+        )
+        pct2 = self.ok("GET", "/api/search?channel=global&q=%25", token=c)
+        self.assertEqual(pct2["count"], 1)
+        self.assertEqual(pct2["results"][0]["text"], "100% literal percent")
+        status, data = self.api("GET", "/api/search?channel=global&q=", token=c)
+        self.assertEqual(status, 400)
+        status, _ = self.api("GET", "/api/search?channel=global&q=" + "a" * 121, token=c)
+        self.assertEqual(status, 400)
+        status, _ = self.api("GET", "/api/search?channel=dm:1001:1002&q=private", token=c)
+        self.assertEqual(status, 403)
+        self.assertEqual(self.ok("GET", "/api/search?channel=dm:1001:1002&q=private", token=a)["count"], 1)
+
+    def test_typing_presence_and_cleanup(self):
+        a = self.join(1001, "Alice", "Алиса")
+        b = self.join(1002, "Bob", "Боб")
+        c = self.join(1003, "Carol", "Кэрол")
+
+        # Empty typing list initially in bootstrap and poll.
+        self.assertEqual(self.ok("GET", "/api/bootstrap", token=a)["typing"], [])
+        self.assertEqual(self.ok("GET", "/api/poll?since=0&placeId=10&jobId=job1&tz=0", token=a)["typing"], [])
+
+        # Typing in global is visible to others, never to the author.
+        self.ok("POST", "/api/typing", token=b, body={"channel": "global"})
+        self.assertEqual(self.ok("GET", "/api/bootstrap", token=b)["typing"], [])
+        poll_a = self.ok("GET", "/api/poll?since=0&placeId=10&jobId=job1&tz=0", token=a)
+        self.assertEqual(len(poll_a["typing"]), 1)
+        item = poll_a["typing"][0]
+        self.assertEqual(item["userId"], 1002)
+        self.assertEqual(item["channel"], "global")
+        self.assertEqual(item["username"], "Bob")
+        self.assertEqual(item["displayName"], "Боб")
+        self.assertIn("expiresAt", item)
+        self.assertEqual(len(self.ok("GET", "/api/bootstrap", token=c)["typing"]), 1)
+
+        # Typing in a DM is visible only to participants.
+        self.ok("POST", "/api/typing", token=b, body={"channel": "dm:1001:1002"})
+        poll_a = self.ok("GET", "/api/poll?since=0&placeId=10&jobId=job1&tz=0", token=a)
+        self.assertEqual(sorted(x["channel"] for x in poll_a["typing"]), ["dm:1001:1002", "global"])
+        poll_c = self.ok("GET", "/api/poll?since=0&placeId=10&jobId=job1&tz=0", token=c)
+        self.assertEqual([x["channel"] for x in poll_c["typing"]], ["global"])
+
+        # Invalid channel / unauthorized DM typing.
+        status, data = self.api("POST", "/api/typing", token=b, body={"channel": "bad"})
+        self.assertEqual(status, 400)
+        self.assertEqual(data["error"], "Некорректный канал")
+        status, _ = self.api("POST", "/api/typing", token=b, body={"channel": "dm:1001:1003"})
+        self.assertEqual(status, 403)
+
+        # Sending a message clears the author's typing in that channel.
+        self.ok("POST", "/api/messages", token=b, body={"channel": "global", "text": "typing done"})
+        poll_a = self.ok("GET", "/api/poll?since=0&placeId=10&jobId=job1&tz=0", token=a)
+        self.assertEqual([x["channel"] for x in poll_a["typing"]], ["dm:1001:1002"])
+
+        # Leaving clears all typing entries for the user.
+        self.ok("POST", "/api/leave", token=b, body={})
+        poll_a = self.ok("GET", "/api/poll?since=0&placeId=10&jobId=job1&tz=0", token=a)
+        self.assertEqual(poll_a["typing"], [])
+
+    def test_migration_adds_v26_columns(self):
+        old_db = os.path.join(self.tmp.name, "legacy.db")
+        conn = sqlite3.connect(old_db)
+        conn.execute(
+            "CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, channel TEXT NOT NULL, "
+            "author_id INTEGER NOT NULL, text TEXT NOT NULL, created_at INTEGER NOT NULL, "
+            "edited_at INTEGER, meta TEXT NOT NULL DEFAULT '{}', mentions TEXT NOT NULL DEFAULT '[]')"
+        )
+        conn.execute(
+            "INSERT INTO messages(channel, author_id, text, created_at) VALUES('global', 1, 'legacy', 1)"
+        )
+        conn.commit()
+        conn.close()
+        db = server.Database(old_db)
+        with db.read() as c:
+            cols = {r["name"] for r in c.execute("PRAGMA table_info(messages)").fetchall()}
+            self.assertIn("reply_to", cols)
+            self.assertIn("deleted", cols)
+            self.assertIn("deleted_at", cols)
+            row = c.execute("SELECT * FROM messages WHERE id = 1").fetchone()
+            self.assertEqual(row["text"], "legacy")
+            self.assertEqual(row["deleted"], 0)
+            self.assertIsNone(row["reply_to"])
 
     def test_gameinfo_and_cors(self):
         a = self.join(1001, "Alice")

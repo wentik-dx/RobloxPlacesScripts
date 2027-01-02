@@ -1,5 +1,40 @@
 # Changelog
 
+## 26.2 — 2026-01-02
+
+Крупное обновление интерфейса и чата.
+
+### Добавлено
+
+- **Локализация**: английский язык по умолчанию, русский переключается в `Settings → Language`; переводятся все экраны, подсказки, модалки, заголовки, пинги, контекстное меню и ошибки сервера. Выбор хранится в `config.language` (`en`/`ru`).
+- **Lucide-иконки**: 101 иконка из спрайт-атласа `latte-soft/lucide-roblox` (`rbxassetid://`, `ImageRectOffset`/`ImageRectSize`) в модуле `src/icons.lua`; кнопка запуска, навигация, меню, профиль, настройки и пустые состояния используют иконки.
+- **Новый UI**: переработанная тёмная палитра с градиентами, карточки настроек с иконками, обновлённые кнопки, бейджи, переключатели и аватарки.
+- **Reply**: ответ на сообщение через ПКМ → `Reply`, баннер над полем ввода, превью автора и текста в сообщении; серверная проверка канала, существования и `deleted`-статуса цели (`replyTo` в `/api/messages`).
+- **Delete**: мягкое удаление своих сообщений через ПКМ → `Delete message` с подтверждением; `POST /api/messages/delete`, событие `message_delete`, заглушка «Message deleted» / «Сообщение удалено», очистка реакций и пингов.
+- **Search**: кнопка поиска в заголовке канала, панель результатов с debounce, `GET /api/search` (поиск по неудалённым сообщениям с экранированием `%`/`_`), переход к найденному сообщению.
+- **Typing**: `POST /api/typing`, TTL 4.5 с, индикатор «… is typing…» над composer'ом, очистка после отправки сообщения и выхода из сессии.
+- **Emoji picker**: сетка эмодзи у поля ввода.
+- **Copy text** и **Jump to latest**: копирование исходного текста сообщения и кнопка перехода к последним сообщениям при прокрутке вверх.
+- **`GET /api/message`**: получение одного сообщения с проверкой доступа к каналу.
+- **Версия 26.2**: `/health` и `/api/bootstrap` отдают `version`/`features` (`reply`, `delete`, `search`, `typing`, `emoji`, `i18n`, `icons`); в Settings показывается версия клиента и сервера.
+
+### Исправлено
+
+- **Composer**: поле ввода и кнопка отправки закреплены внизу (`bottomPanel.Position = UDim2.new(0, 0, 1, 0)`) и больше не уезжают за пределы окна.
+- **Settings**: вкладка прокручивается (`ScrollingEnabled`, `AutomaticCanvasSize.Y`), видны все карточки, включая Language и Autoexec. Списки DM/групп/друзей и модалка группы также получили корректный скроллинг.
+- **Autoexec**: `AutoexecDirs` перебирает `DermoAutoexecDir`, `AutoexecDir`, `autoexecDir`, `getworkspace()/autoexec`, `getworkspace()/../autoexec`, `autoexec`, `Autoexec`; файл `DermoChat.lua` проверяется чтением после записи, содержит retry-загрузчик `chat.lua` с fallback через `loader.lua`, обновляется при смене сервера и восстанавливается при запуске, если автостарт включён.
+- **Loader**: добавлены retry (3 попытки), несколько транспортов (`request`, `syn.request`, `HttpGetAsync`, `HttpGet`) и ожидание загрузки игры; сообщения переведены на английский.
+- **Сообщения**: `replyTo` в истории, редактирование удалённых сообщений запрещено, поиск и реакции не работают с удалёнными сообщениями.
+- **Профиль**: кнопки и статусы переведены на Lucide-иконки и локализацию, друг помечается `user-check`.
+- **Сервер**: миграция существующей SQLite-базы добавляет `messages.reply_to`, `messages.deleted`, `messages.deleted_at`; исправлена валидация `replyTo` (некорректные значения → 400).
+
+### Тесты
+
+- `tests/test_core.lua`: 111 проверок (добавлены Locale, Icons, конфиг языка, Net autoexec, Theme-цвета).
+- `tests/test_server.py`: 9 тестов (reply/delete/search/message get, typing, миграция старой БД, версия/features).
+- `tests/test_client.lua`: 193 проверки и 55 HTTP-запросов (язык по умолчанию и переключение, `rbxassetid://`-иконки, скроллинг Settings, reply, delete, поиск, typing, emoji-пикер, autoexec).
+- `tests/mock_roblox.lua`: добавлены `CaptureFocus`/`ReleaseFocus`.
+
 ## 1.0.1 — 2026-01-02
 
 - Опубликован сервер через CloudPub-туннель: `clo publish http 9876` → `https://critically-cultured-skater.cloudpub.ru`.

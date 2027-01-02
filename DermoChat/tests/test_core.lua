@@ -5,6 +5,9 @@ package.path = root .. "/src/?.lua;" .. package.path
 local JSON = require("json")
 local Markdown = require("markdown")
 local Util = require("util")
+local Locale = require("locale")
+local Icons = require("icons")
+local Net = require("net")
 
 local passed = 0
 local function check(condition, message)
@@ -148,5 +151,95 @@ check(loaded.replaceOriginal == false, "config persists replaceOriginal")
 check(loaded.autoexec == true, "config persists autoexec")
 Util.env.DermoMemoryConfig = nil
 Util.env.DermoForceServerUrl = nil
+
+-- Locale -----------------------------------------------------------------------
+eq(Locale.get(), "en", "locale default is English")
+eq(Locale.t("nav_global"), "Global", "English translation")
+eq(Locale.t("nav_settings"), "Settings", "English settings label")
+check(Locale.t("online_in_dermo", { n = 5 }):find("5", 1, true) ~= nil, "locale interpolation")
+eq(Locale.t("missing_key_xyz"), "missing_key_xyz", "missing key falls back to key")
+check(Locale.has("card_language") and Locale.has("reply") and Locale.has("delete_message"), "locale has v26.2 keys")
+check(not Locale.has("definitely_missing_key"), "locale has() detects missing key")
+eq(Locale.next(), "ru", "locale toggles to Russian")
+eq(Locale.get(), "ru", "locale get Russian")
+eq(Locale.t("nav_global"), "Глобальный", "Russian translation")
+check(Locale.t("typing_many", { name = "Bob", n = 2 }):find("Bob", 1, true) ~= nil, "Russian interpolation")
+eq(Locale.set("de"), "en", "unsupported language falls back to English")
+eq(Locale.errorText("Сообщение не найдено"), "Message not found", "errorText translates server error to English")
+Locale.set("ru")
+eq(Locale.errorText("Сообщение не найдено"), "Сообщение не найдено", "errorText keeps Russian in Russian mode")
+Locale.set("en")
+eq(Locale.errorText("В группе может быть не больше 10 друзей"), "A group can have at most 10 friends", "dynamic group error translated")
+eq(Locale.errorText("Неизвестная ошибка"), "Неизвестная ошибка", "unknown error passthrough")
+Locale.set("en")
+
+-- Icons ------------------------------------------------------------------------
+check(type(Icons.assets) == "table", "icon atlas exists")
+local iconCount = 0
+for _ in pairs(Icons.assets) do
+    iconCount = iconCount + 1
+end
+check(iconCount >= 90, "lucide atlas has 90+ icons")
+check(Icons.has("message-square") and Icons.has("send") and Icons.has("settings"), "core icons registered")
+check(Icons.url("message-square"):match("^rbxassetid://%d+$") ~= nil, "icon url is rbxassetid://")
+local asset = Icons.get("send")
+check(asset.id ~= nil and asset.w == 48 and asset.h == 48, "icon sprite rect is 48px")
+eq(Icons.get("no-such-icon").id, Icons.get("circle").id, "unknown icon falls back to circle")
+Icons.register("unit-test-icon", { id = 12345, x = 0, y = 0, w = 48, h = 48 })
+check(Icons.has("unit-test-icon") and Icons.url("unit-test-icon") == "rbxassetid://12345", "icon register works")
+Icons.assets["unit-test-icon"] = nil
+
+-- Config language --------------------------------------------------------------
+Util.env.DermoMemoryConfig = nil
+local defaultCfg = Util.defaultConfig()
+eq(defaultCfg.language, "en", "default config language is English")
+local enSaved = Util.saveConfig({ language = "ru" })
+check(enSaved, "save config with language")
+eq(Util.loadConfig().language, "ru", "config persists language ru")
+local badLang = Util.saveConfig({ language = "fr" })
+check(badLang, "save config with unsupported language")
+eq(Util.loadConfig().language, "en", "config normalizes unsupported language to en")
+Util.env.DermoMemoryConfig = nil
+
+-- Net autoexec helpers ----------------------------------------------------------
+Util.env.DermoAutoexecDir = "/unit/autoexec/"
+local dirs = Net.autoexecDirs()
+eq(dirs[1], "/unit/autoexec", "autoexec dir override normalized")
+local _, missingFsErr = Net.installAutoexec("http://127.0.0.1:1")
+check(type(missingFsErr) == "string" and #missingFsErr > 0, "installAutoexec reports missing filesystem")
+Util.env.DermoAutoexecDir = nil
+
+-- Theme (with Roblox globals stubbed for pure Lua) -----------------------------
+local okTheme = pcall(function()
+    Color3 = { fromRGB = function(r, g, b) return { R = r / 255, G = g / 255, B = b / 255 } end }
+    Enum = {
+        Font = { Gotham = 1, GothamMedium = 2, GothamSemibold = 3, GothamBold = 4, GothamBlack = 5 },
+        ApplyStrokeMode = { Border = 1 },
+        TextXAlignment = { Left = 1, Center = 2, Right = 3 },
+        TextYAlignment = { Top = 1, Center = 2, Bottom = 3 },
+        TextTruncate = { None = 1, AtEnd = 2 },
+        AutomaticSize = { None = 1, X = 2, Y = 3, XY = 4 },
+        ScrollingDirection = { X = 1, Y = 2, XY = 3 },
+        FillDirection = { Horizontal = 1, Vertical = 2 },
+        SortOrder = { LayoutOrder = 1 },
+        ScaleType = { Fit = 1, Crop = 2 },
+        HorizontalAlignment = { Left = 1, Center = 2, Right = 3 },
+        VerticalAlignment = { Top = 1, Center = 2, Bottom = 3 },
+    }
+    package.loaded["theme"] = nil
+    local Theme = require("theme")
+    check(Theme.C.orangeBg ~= nil, "theme orangeBg defined")
+    local Color3 = Color3
+    local r = math.floor(Theme.C.orangeBg.R * 255 + 0.5)
+    local g = math.floor(Theme.C.orangeBg.G * 255 + 0.5)
+    local b = math.floor(Theme.C.orangeBg.B * 255 + 0.5)
+    eq(string.format("%d,%d,%d", r, g, b), "92,58,28", "ping background color preserved")
+    eq(Theme.C.accent.R > 0.4 and Theme.C.accent.B > 0.9, true, "accent color is vivid")
+    check(type(Theme.icon) == "function" and type(Theme.iconButton) == "function" and type(Theme.attachIcon) == "function", "theme icon helpers exposed")
+    check(type(Theme.gradient) == "function" and type(Theme.badge) == "function" and type(Theme.toggle) == "function", "theme UI helpers exposed")
+end)
+check(okTheme, "theme module loads with stubbed Roblox globals")
+Color3 = nil
+Enum = nil
 
 print("test_core: " .. passed .. " checks passed")

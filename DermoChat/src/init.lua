@@ -8,7 +8,7 @@ if type(existing) == "table" and existing.running and existing.root and existing
             existing:setPanelVisible(true)
         end
     end)
-    print("[Dermo] Чат уже запущен")
+    print("[Dermo] Chat is already running")
     return
 end
 

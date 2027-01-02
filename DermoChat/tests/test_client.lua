@@ -106,6 +106,35 @@ check(app.root ~= nil and app.root.Parent ~= nil, "root mounted")
 check(#Mock.coreGuiEnabledCalls > 0 and Mock.coreGuiEnabledCalls[1].enabled == false, "core chat hidden")
 check(app.panelVisible == true, "panel visible")
 
+-- v26.2: English is the default language, version is shown in Settings.
+eq(app.config.language, "en", "default language is English")
+eq(app.chat.input.PlaceholderText, "Write a message…", "English composer placeholder")
+eq(app.nav.global.label.Text, "Global", "English nav label")
+check(tostring(app.aboutVersionLabel.Text):find("v26.2", 1, true) ~= nil, "client version 26.2 shown")
+check(tostring(app.aboutVersionLabel.Text):find("server v26.2", 1, true) ~= nil, "server version shown in about")
+
+-- v26.2: Lucide icons use rbxassetid:// sprites.
+check(app.nav.global.icon ~= nil and app.nav.global.icon.ClassName == "ImageLabel", "nav icon is ImageLabel")
+check(tostring(app.nav.global.icon.Image):match("^rbxassetid://%d+") ~= nil, "nav icon uses rbxassetid://")
+check(app.nav.global.icon.ImageRectSize ~= nil and app.nav.global.icon.ImageRectSize.X == 48, "nav icon has 48px sprite rect")
+check(app.chat.sendIcon ~= nil and tostring(app.chat.sendIcon.Image):match("^rbxassetid://%d+") ~= nil, "send button icon uses rbxassetid://")
+local toggleIcon = app.toggleButton:FindFirstChild("Icon_message-square", true)
+check(toggleIcon ~= nil and tostring(toggleIcon.Image):match("^rbxassetid://%d+") ~= nil, "toggle button uses Lucide message-square icon")
+
+-- v26.2: Settings tab scrolls to all cards (including Language and Autoexec).
+check(app.settingsScroll.ScrollingEnabled == true, "settings scrolling enabled")
+eq(app.settingsScroll.AutomaticCanvasSize.Name, "Y", "settings AutomaticCanvasSize Y")
+wait(0.2)
+check(app.settingsScroll.CanvasSize.Y.Offset >= 600, "settings canvas tall enough for all cards")
+check(app.langButtons ~= nil and app.langButtons.en ~= nil and app.langButtons.ru ~= nil, "language buttons exist in Settings")
+
+-- Switch to Russian to keep the rest of the legacy assertions in Russian.
+app:setLanguage("ru", true)
+eq(app.config.language, "ru", "language persisted in config")
+eq(app.chat.input.PlaceholderText, "Написать сообщение…", "Russian composer placeholder after switch")
+eq(app.nav.global.label.Text, "Глобальный", "Russian nav label after switch")
+eq(app.chat.titleLabel.Text:find("Глобальный", 1, true) ~= nil, true, "chat header localized after switch")
+
 -- Restart guard: loading again must not create a second app --------------------
 chunk()
 check(_G.DermoApp == app, "second load keeps existing app")
@@ -225,15 +254,20 @@ check(app.chat.byId[bobMsgId].reactions["👍"] == nil, "own reaction removed")
 Mock.fire(liveRow.frame, "MouseButton2Click")
 wait(0.05)
 check(app.menuLayer ~= nil and app.menuLayer.Visible == true, "context menu visible")
-check(findLabel(app.menuLayer, "Reactions") ~= nil, "context menu has Reactions")
+check(findLabel(app.menuLayer, "Реакции") ~= nil, "context menu has Reactions")
 check(findLabel(app.menuLayer, "Профиль автора") ~= nil, "context menu has profile action")
+check(findLabel(app.menuLayer, "Ответить") ~= nil, "context menu has reply action")
+check(findLabel(app.menuLayer, "Копировать текст") ~= nil, "context menu has copy action")
+check(findLabel(app.menuLayer, "Удалить сообщение") == nil, "foreign message has no delete action")
 check(findLabel(app.menuLayer, "Редактировать") == nil, "foreign message has no edit action")
+local menuIcon = app.menuLayer:FindFirstChild("Icon_smile", true)
+check(menuIcon ~= nil and tostring(menuIcon.Image):match("^rbxassetid://%d+") ~= nil, "context menu uses Lucide icon")
 
--- Reactions submenu: click "Reactions", then pick an emoji from the grid.
-local reactionsEntry = findLabel(app.menuLayer, "Reactions")
+-- Reactions submenu: click "Реакции", then pick an emoji from the grid.
+local reactionsEntry = findLabel(app.menuLayer, "Реакции")
 click(reactionsEntry)
 wait(0.05)
-check(findLabel(app.menuLayer, "Reactions") ~= nil, "reactions submenu open")
+check(findLabel(app.menuLayer, "Реакции") ~= nil, "reactions submenu open")
 -- Find the 42px-wide emoji button by its text.
 local fireBtn = nil
 for _, inst in ipairs(app.menuLayer:GetDescendants()) do
@@ -296,6 +330,113 @@ wait(0.3)
 eq(app.chat.editingId, nil, "edit mode exited")
 check(app.chat.byId[ownId].text == "Отредактировано из UI", "message edited from UI")
 check(app.chat.byId[ownId].editedAt ~= nil, "UI edit has editedAt")
+
+-- v26.2: Reply flow through the context menu + reply banner + reply preview.
+Mock.fire(app.chat.rows[bobMsgId].frame, "MouseButton2Click")
+wait(0.05)
+local replyMenuBtn = findLabel(app.menuLayer, "Ответить")
+check(replyMenuBtn ~= nil, "reply action present in message menu")
+click(replyMenuBtn)
+wait(0.1)
+eq(app.chat.replyTo and app.chat.replyTo.id, bobMsgId, "reply target set from menu")
+check(app.chat.editBanner.Visible == true, "reply banner visible")
+check(tostring(app.chat.editLabel.Text):find("Боб", 1, true) ~= nil, "reply banner names the author")
+check(app.chat.sendIcon ~= nil and tostring(app.chat.sendIcon.Name) == "Icon_reply", "send icon switches to reply")
+app.chat.input.Text = "Ответ на сообщение"
+click(app.chat.sendButton)
+wait(0.4)
+eq(app.chat.replyTo, nil, "reply target cleared after send")
+check(app.chat.editBanner.Visible == false, "reply banner hidden after send")
+local replyMsg = nil
+for _, msg in ipairs(app.chat.messages) do
+    if tostring(msg.text) == "Ответ на сообщение" then
+        replyMsg = msg
+        break
+    end
+end
+check(replyMsg ~= nil, "reply message rendered")
+check(replyMsg.replyTo ~= nil and replyMsg.replyTo.id == bobMsgId, "reply message carries replyTo")
+check(replyMsg.replyTo.text == "исправленное сообщение", "reply preview contains target text")
+local replyRow = app.chat.rows[replyMsg.id]
+check(replyRow ~= nil, "reply row rendered")
+local replyPreview = replyRow.frame:FindFirstChild("DermoReplyPreview", true)
+check(replyPreview ~= nil and replyPreview.Visible == true, "reply preview visible in row")
+local replyIcon = replyRow.frame:FindFirstChild("Icon_corner-up-left", true)
+check(replyIcon ~= nil and tostring(replyIcon.Image):match("^rbxassetid://%d+") ~= nil, "reply preview uses Lucide icon")
+
+-- v26.2: Delete own message via menu + confirmation dialog.
+Mock.fire(app.chat.rows[replyMsg.id].frame, "MouseButton2Click")
+wait(0.05)
+local deleteMsgBtn = findLabel(app.menuLayer, "Удалить сообщение")
+check(deleteMsgBtn ~= nil, "own message has delete action")
+local deleteMsgIcon = app.menuLayer:FindFirstChild("Icon_trash-2", true)
+check(deleteMsgIcon ~= nil and tostring(deleteMsgIcon.Image):match("^rbxassetid://%d+") ~= nil, "delete action uses Lucide trash icon")
+click(deleteMsgBtn)
+wait(0.1)
+check(app.confirmLayer.Visible == true, "message delete confirmation shown")
+local confirmMsgDelete = nil
+for _, inst in ipairs(app.confirmLayer:GetDescendants()) do
+    if inst.ClassName == "TextButton" and inst.Text == "Удалить" then
+        confirmMsgDelete = inst
+        break
+    end
+end
+check(confirmMsgDelete ~= nil, "message delete confirm button present")
+click(confirmMsgDelete)
+wait(0.5)
+check(app.chat.byId[replyMsg.id] ~= nil and app.chat.byId[replyMsg.id].deleted == true, "message marked deleted")
+eq(app.chat.byId[replyMsg.id].text, "", "deleted message text cleared")
+local deletedRow = app.chat.rows[replyMsg.id]
+check(deletedRow ~= nil and tostring(deletedRow.textLabel.Text):find("Сообщение удалено", 1, true) ~= nil, "deleted placeholder rendered")
+check(tostring(deletedRow.header.Text):find("×", 1, true) ~= nil, "deleted header marker shown")
+Mock.fire(deletedRow.frame, "MouseButton2Click")
+wait(0.05)
+check(app.menuLayer.Visible == false, "deleted message has no actions menu")
+
+-- v26.2: Search action opens panel, queries server and jumps to the message.
+local searchAction = app.chat.actionsFrame:FindFirstChild("DermoAction_search")
+check(searchAction ~= nil, "search header action exists")
+click(searchAction)
+wait(0.1)
+check(app.chat.searchOpen == true and app.chat.searchPanel.Visible == true, "search panel opened")
+check(tostring(app.chat.searchInput.PlaceholderText):find("Поиск", 1, true) ~= nil, "search placeholder localized")
+app.chat.searchInput.Text = "исправленное"
+app.chat:runSearch("исправленное")
+wait(0.5)
+local searchHit = app.chat.searchResults:FindFirstChild("DermoSearchResult_" .. tostring(bobMsgId))
+check(searchHit ~= nil, "search result found")
+click(searchHit)
+wait(0.1)
+check(app.chat.searchOpen == false and app.chat.searchPanel.Visible == false, "search panel closed after jump")
+
+-- v26.2: Typing indicator from server typing API.
+api("POST", "/api/typing", bobToken, { channel = "global" })
+wait(1.8)
+check(type(app.state.typing.global) == "table" and #app.state.typing.global == 1, "typing list received by poll")
+check(app.chat.typingUsers ~= nil and #app.chat.typingUsers == 1, "typing forwarded to active chat")
+check(app.chat.typingLabel.Visible == true, "typing label visible")
+check(tostring(app.chat.typingLabel.Text):find("Боб", 1, true) ~= nil, "typing label names the author")
+api("POST", "/api/messages", bobToken, { channel = "global", text = "typing done" })
+wait(1.8)
+check(app.chat.typingLabel.Visible == false, "typing label hidden after message")
+
+-- v26.2: Emoji picker inserts an emoji into the composer.
+click(app.chat.emojiButton)
+wait(0.1)
+check(app.chat.emojiPicker.Visible == true, "emoji picker opened")
+local pickerFire = nil
+for _, inst in ipairs(app.chat.emojiPicker:GetDescendants()) do
+    if inst.ClassName == "TextButton" and inst.Text == "🔥" then
+        pickerFire = inst
+        break
+    end
+end
+check(pickerFire ~= nil, "emoji button in picker")
+click(pickerFire)
+wait(0.05)
+check(tostring(app.chat.input.Text):find("🔥", 1, true) ~= nil, "emoji inserted into composer")
+check(app.chat.emojiPicker.Visible == false, "emoji picker closed after insert")
+app.chat.input.Text = ""
 
 -- Profile panel opens for Bob and loads data.
 local bobRow = app.chat.rows[bobMsgId]
@@ -411,14 +552,10 @@ end
 check(groupFound, "group message rendered")
 
 -- Group owner edits the group through header action -> modal.
-local editGroupBtn = nil
-for _, inst in ipairs(app.chat.actionsFrame:GetChildren()) do
-    if inst.ClassName == "TextButton" and inst.Text == "Изменить" then
-        editGroupBtn = inst
-        break
-    end
-end
+local editGroupBtn = app.chat.actionsFrame:FindFirstChild("DermoAction_edit")
 check(editGroupBtn ~= nil, "owner sees group edit action")
+local editGroupIcon = editGroupBtn:FindFirstChild("Icon_pencil", true)
+check(editGroupIcon ~= nil and tostring(editGroupIcon.Image):match("^rbxassetid://%d+") ~= nil, "group edit action uses Lucide icon")
 click(editGroupBtn)
 wait(0.1)
 check(app.groupModal ~= nil and app.groupModal.mode == "edit", "group edit modal open")
@@ -431,13 +568,7 @@ check(#app.state.groups == 1 and app.state.groups[1].name == "Новый отр�
 check(app.chat.titleLabel.Text:find("Новый отряд", 1, true) ~= nil, "group header updated after rename")
 
 -- Owner deletes group via header action + confirmation dialog.
-local deleteGroupBtn = nil
-for _, inst in ipairs(app.chat.actionsFrame:GetChildren()) do
-    if inst.ClassName == "TextButton" and inst.Text == "Удалить" then
-        deleteGroupBtn = inst
-        break
-    end
-end
+local deleteGroupBtn = app.chat.actionsFrame:FindFirstChild("DermoAction_leave")
 check(deleteGroupBtn ~= nil, "owner sees group delete action")
 click(deleteGroupBtn)
 wait(0.1)

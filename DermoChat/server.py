@@ -24,12 +24,16 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 CHAT_NAME = "Dermo"
-VERSION = "1.0.0"
+VERSION = "26.2"
 DEFAULT_PORT = 9876
 ONLINE_WINDOW_MS = 30_000
 MAX_MESSAGE_LEN = 2000
 MAX_GROUP_FRIENDS = 10
 MAX_BODY_BYTES = 512 * 1024
+MAX_SEARCH_LEN = 120
+SEARCH_LIMIT_DEFAULT = 30
+TYPING_TTL_MS = 4500
+FEATURES = ["reply", "delete", "search", "typing", "emoji", "i18n", "icons"]
 
 REACTION_EMOJIS = [
     "\U0001F44D",
@@ -97,7 +101,10 @@ CREATE TABLE IF NOT EXISTS messages (
     created_at INTEGER NOT NULL,
     edited_at INTEGER,
     meta TEXT NOT NULL DEFAULT '{}',
-    mentions TEXT NOT NULL DEFAULT '[]'
+    mentions TEXT NOT NULL DEFAULT '[]',
+    reply_to INTEGER,
+    deleted INTEGER NOT NULL DEFAULT 0,
+    deleted_at INTEGER
 );
 CREATE TABLE IF NOT EXISTS reactions (
     message_id INTEGER NOT NULL,
@@ -153,6 +160,16 @@ class Database:
         self.lock = threading.RLock()
         with self.tx() as c:
             c.executescript(SCHEMA)
+            self._migrate(c)
+
+    def _migrate(self, c: sqlite3.Connection) -> None:
+        cols = {r["name"] for r in c.execute("PRAGMA table_info(messages)").fetchall()}
+        if "reply_to" not in cols:
+            c.execute("ALTER TABLE messages ADD COLUMN reply_to INTEGER")
+        if "deleted" not in cols:
+            c.execute("ALTER TABLE messages ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0")
+        if "deleted_at" not in cols:
+            c.execute("ALTER TABLE messages ADD COLUMN deleted_at INTEGER")
 
     def _connect(self) -> sqlite3.Connection:
         c = sqlite3.connect(self.path, timeout=10.0)
@@ -187,6 +204,8 @@ class Database:
 DB: Database
 PROFILE_CACHE: dict = {}
 GAME_CACHE: dict = {}
+TYPING: dict = {}
+TYPING_LOCK = threading.Lock()
 CACHE_LOCK = threading.Lock()
 PROFILE_TTL_MS = 10 * 60 * 1000
 GAME_TTL_MS = 60 * 60 * 1000
@@ -195,7 +214,7 @@ def http_json(url: str, method: str = "GET", body=None, timeout: float = None) -
         raise RuntimeError("offline mode")
     data = None
     headers = {
-        "User-Agent": "DermoChat/1.0 (+local)",
+        "User-Agent": "DermoChat/" + VERSION + " (+local)",
         "Accept": "application/json",
     }
     if body is not None:
@@ -572,36 +591,111 @@ def get_message_row(c, message_id: int):
     return c.execute("SELECT * FROM messages WHERE id = ?", (int(message_id),)).fetchone()
 
 
+def serialize_reply(c, reply_to) -> dict | None:
+    if not reply_to:
+        return None
+    target = get_message_row(c, int(reply_to))
+    if target is None:
+        return {"id": int(reply_to), "deleted": True, "text": "", "author": None}
+    author = get_user(c, int(target["author_id"]))
+    if author is None:
+        author_info = {"id": int(target["author_id"]), "username": "Unknown", "displayName": "Unknown"}
+    else:
+        author_info = user_summary(author)
+    deleted = bool(target["deleted"])
+    text = "" if deleted else clean_text(target["text"], 180)
+    return {
+        "id": int(target["id"]),
+        "deleted": deleted,
+        "text": text,
+        "author": author_info,
+    }
+
+
 def serialize_message(c, row) -> dict:
     author = get_user(c, int(row["author_id"]))
     if author is None:
         author = {"user_id": int(row["author_id"]), "username": "Unknown", "display_name": "Unknown"}
-    reaction_rows = c.execute(
-        "SELECT emoji, user_id FROM reactions WHERE message_id = ? ORDER BY created_at, user_id",
-        (int(row["id"]),),
-    ).fetchall()
-    reactions = {}
-    for rr in reaction_rows:
-        reactions.setdefault(rr["emoji"], []).append(int(rr["user_id"]))
-    try:
-        meta = json.loads(row["meta"] or "{}")
-    except Exception:
+    deleted = bool(row["deleted"]) if "deleted" in row.keys() else False
+    if deleted:
+        reactions = {}
         meta = {}
-    try:
-        mentions = [int(x) for x in json.loads(row["mentions"] or "[]")]
-    except Exception:
         mentions = []
+    else:
+        reaction_rows = c.execute(
+            "SELECT emoji, user_id FROM reactions WHERE message_id = ? ORDER BY created_at, user_id",
+            (int(row["id"]),),
+        ).fetchall()
+        reactions = {}
+        for rr in reaction_rows:
+            reactions.setdefault(rr["emoji"], []).append(int(rr["user_id"]))
+        try:
+            meta = json.loads(row["meta"] or "{}")
+        except Exception:
+            meta = {}
+        try:
+            mentions = [int(x) for x in json.loads(row["mentions"] or "[]")]
+        except Exception:
+            mentions = []
+    reply_to = row["reply_to"] if "reply_to" in row.keys() else None
+    deleted_at = row["deleted_at"] if "deleted_at" in row.keys() else None
     return {
         "id": int(row["id"]),
         "channel": row["channel"],
         "author": user_summary(author),
-        "text": row["text"],
+        "text": "" if deleted else row["text"],
         "createdAt": int(row["created_at"]),
         "editedAt": int(row["edited_at"]) if row["edited_at"] is not None else None,
+        "deleted": deleted,
+        "deletedAt": int(deleted_at) if deleted_at is not None else None,
+        "replyTo": serialize_reply(c, reply_to),
         "meta": meta,
         "mentions": mentions,
         "reactions": reactions,
     }
+
+
+def set_typing(uid: int, username: str, display_name: str, channel: str) -> None:
+    with TYPING_LOCK:
+        now = now_ms()
+        TYPING[(int(uid), channel)] = {
+            "userId": int(uid),
+            "username": username,
+            "displayName": display_name,
+            "channel": channel,
+            "expiresAt": now + TYPING_TTL_MS,
+        }
+        expired = [k for k, v in TYPING.items() if v.get("expiresAt", 0) <= now]
+        for k in expired[:200]:
+            TYPING.pop(k, None)
+
+
+def clear_typing(uid: int, channel: str | None = None) -> None:
+    with TYPING_LOCK:
+        if channel is None:
+            for k in [k for k in TYPING if k[0] == int(uid)]:
+                TYPING.pop(k, None)
+        else:
+            TYPING.pop((int(uid), channel), None)
+
+
+def typing_list(c, uid: int) -> list:
+    now = now_ms()
+    with TYPING_LOCK:
+        expired = [k for k, v in TYPING.items() if v.get("expiresAt", 0) <= now]
+        for k in expired:
+            TYPING.pop(k, None)
+        items = [
+            dict(v)
+            for v in TYPING.values()
+            if int(v.get("userId", 0)) != int(uid)
+        ]
+    out = []
+    for item in items:
+        if can_access_channel(c, uid, item["channel"]):
+            out.append(item)
+    out.sort(key=lambda x: (x["channel"], x["userId"]))
+    return out
 
 
 def compute_mentions(c, text: str, channel: str, author_id: int):
@@ -750,6 +844,7 @@ def api_join(body: dict) -> dict:
 def api_leave(session, user) -> dict:
     with DB.tx() as c:
         c.execute("DELETE FROM sessions WHERE token = ?", (session["token"],))
+    clear_typing(int(user["user_id"]))
     return {"ok": True}
 
 
@@ -770,6 +865,8 @@ def api_bootstrap(session, user) -> dict:
             "online": online,
             "sameServer": same_server,
             "pings": pings_counts(c, uid),
+            "typing": typing_list(c, uid),
+            "features": FEATURES,
             "serverTime": now_ms(),
         }
     return payload
@@ -804,6 +901,7 @@ def api_poll(session, user, query: dict) -> dict:
             "online": online,
             "sameServer": same_server,
             "pings": pings_counts(c, uid),
+            "typing": typing_list(c, uid),
             "serverTime": now_ms(),
         }
     return payload
@@ -975,8 +1073,24 @@ def api_messages_send(session, user, body: dict) -> dict:
     text = clean_text(body.get("text"))
     if not text:
         raise ApiError(400, "Пустое сообщение")
+    raw_reply = body.get("replyTo")
+    reply_to = None
+    if raw_reply is not None and raw_reply != "":
+        if isinstance(raw_reply, bool):
+            raise ApiError(400, "Некорректный replyTo")
+        reply_to = parse_int(raw_reply)
+        if not reply_to or reply_to < 1:
+            raise ApiError(400, "Некорректный replyTo")
     with DB.tx() as c:
         validate_channel_for_write(c, uid, channel)
+        if reply_to:
+            target = get_message_row(c, reply_to)
+            if target is None:
+                raise ApiError(404, "Сообщение для ответа не найдено")
+            if target["channel"] != channel:
+                raise ApiError(400, "Ответ возможен только в том же канале")
+            if bool(target["deleted"]):
+                raise ApiError(400, "Нельзя ответить на удалённое сообщение")
         meta = {
             "placeId": parse_int(session["place_id"], 0) or 0,
             "jobId": session["job_id"] or "",
@@ -985,7 +1099,7 @@ def api_messages_send(session, user, body: dict) -> dict:
         mentions = compute_mentions(c, text, channel, uid)
         ts = now_ms()
         cur = c.execute(
-            "INSERT INTO messages(channel, author_id, text, created_at, meta, mentions) VALUES(?,?,?,?,?,?)",
+            "INSERT INTO messages(channel, author_id, text, created_at, meta, mentions, reply_to) VALUES(?,?,?,?,?,?,?)",
             (
                 channel,
                 uid,
@@ -993,6 +1107,7 @@ def api_messages_send(session, user, body: dict) -> dict:
                 ts,
                 json.dumps(meta, ensure_ascii=False, separators=(",", ":")),
                 json.dumps(mentions),
+                reply_to if reply_to else None,
             ),
         )
         mid = int(cur.lastrowid)
@@ -1009,6 +1124,7 @@ def api_messages_send(session, user, body: dict) -> dict:
         sync_message_pings(c, row, mentions, True)
         message = serialize_message(c, row)
         add_event(c, "message", channel, {"message": message})
+    clear_typing(uid, channel)
     return {"ok": True, "message": message}
 
 
@@ -1026,6 +1142,8 @@ def api_messages_edit(session, user, body: dict) -> dict:
             raise ApiError(404, "Сообщение не найдено")
         if int(row["author_id"]) != uid:
             raise ApiError(403, "Редактировать можно только свои сообщения")
+        if bool(row["deleted"]):
+            raise ApiError(400, "Сообщение удалено")
         channel = row["channel"]
         if not can_access_channel(c, uid, channel):
             raise ApiError(403, "Нет доступа к каналу")
@@ -1042,6 +1160,37 @@ def api_messages_edit(session, user, body: dict) -> dict:
     return {"ok": True, "message": message}
 
 
+def api_messages_delete(session, user, body: dict) -> dict:
+    uid = int(user["user_id"])
+    mid = parse_int(body.get("messageId"))
+    if not mid:
+        raise ApiError(400, "Некорректный messageId")
+    with DB.tx() as c:
+        row = get_message_row(c, mid)
+        if row is None:
+            raise ApiError(404, "Сообщение не найдено")
+        if int(row["author_id"]) != uid:
+            raise ApiError(403, "Удалять можно только свои сообщения")
+        channel = row["channel"]
+        if not can_access_channel(c, uid, channel):
+            raise ApiError(403, "Нет доступа к каналу")
+        if not bool(row["deleted"]):
+            ts = now_ms()
+            c.execute(
+                "UPDATE messages SET deleted = 1, deleted_at = ?, text = '', mentions = '[]', meta = '{}', "
+                "reply_to = NULL WHERE id = ?",
+                (ts, mid),
+            )
+            c.execute("DELETE FROM reactions WHERE message_id = ?", (mid,))
+            c.execute("DELETE FROM pings WHERE message_id = ?", (mid,))
+            row = get_message_row(c, mid)
+            message = serialize_message(c, row)
+            add_event(c, "message_delete", channel, {"message": message})
+        else:
+            message = serialize_message(c, row)
+    return {"ok": True, "message": message}
+
+
 def api_messages_react(session, user, body: dict) -> dict:
     uid = int(user["user_id"])
     mid = parse_int(body.get("messageId"))
@@ -1054,6 +1203,8 @@ def api_messages_react(session, user, body: dict) -> dict:
         row = get_message_row(c, mid)
         if row is None:
             raise ApiError(404, "Сообщение не найдено")
+        if bool(row["deleted"]):
+            raise ApiError(400, "Сообщение удалено")
         channel = row["channel"]
         if not can_access_channel(c, uid, channel):
             raise ApiError(403, "Нет доступа к каналу")
@@ -1080,6 +1231,53 @@ def api_messages_react(session, user, body: dict) -> dict:
             {"messageId": mid, "channel": channel, "reactions": reactions},
         )
     return {"ok": True, "messageId": mid, "reactions": reactions}
+
+
+def api_message_get(session, user, query: dict) -> dict:
+    uid = int(user["user_id"])
+    mid = parse_int(query.get("messageId"))
+    if not mid:
+        raise ApiError(400, "Некорректный messageId")
+    with DB.read() as c:
+        row = get_message_row(c, mid)
+        if row is None:
+            raise ApiError(404, "Сообщение не найдено")
+        if not can_access_channel(c, uid, row["channel"]):
+            raise ApiError(403, "Нет доступа к каналу")
+        message = serialize_message(c, row)
+    return {"ok": True, "message": message}
+
+
+def api_search(session, user, query: dict) -> dict:
+    uid = int(user["user_id"])
+    channel = str(query.get("channel") or "")
+    q = clean_text(query.get("q"), MAX_SEARCH_LEN + 1)
+    if len(q) < 1:
+        raise ApiError(400, "Слишком короткий запрос")
+    if len(q) > MAX_SEARCH_LEN:
+        raise ApiError(400, "Слишком длинный поисковый запрос")
+    limit = parse_int(query.get("limit"), SEARCH_LIMIT_DEFAULT) or SEARCH_LIMIT_DEFAULT
+    limit = max(1, min(50, limit))
+    pattern = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    with DB.read() as c:
+        if not can_access_channel(c, uid, channel):
+            raise ApiError(403, "Нет доступа к каналу")
+        rows = c.execute(
+            "SELECT * FROM messages WHERE channel = ? AND deleted = 0 AND text LIKE ? ESCAPE '\\' "
+            "ORDER BY id DESC LIMIT ?",
+            (channel, pattern, limit),
+        ).fetchall()
+        results = [serialize_message(c, r) for r in rows]
+    return {"ok": True, "query": q, "results": results, "count": len(results)}
+
+
+def api_typing(session, user, body: dict) -> dict:
+    uid = int(user["user_id"])
+    channel = str(body.get("channel") or "")
+    with DB.read() as c:
+        validate_channel_for_write(c, uid, channel)
+    set_typing(uid, user["username"], user["display_name"], channel)
+    return {"ok": True}
 
 
 def api_history(session, user, query: dict) -> dict:
@@ -1203,6 +1401,7 @@ def dispatch_get(path: str, query: dict, token: str) -> dict:
             "version": VERSION,
             "time": now_ms(),
             "robloxOffline": ROBLOX_OFFLINE,
+            "features": FEATURES,
         }
     if path == "/api/poll":
         tok = token or query_params(query, "token")["token"]
@@ -1217,6 +1416,14 @@ def dispatch_get(path: str, query: dict, token: str) -> dict:
         tok = token or query_params(query, "token")["token"]
         session, user = authenticate(tok)
         return api_history(session, user, query)
+    if path == "/api/message":
+        tok = token or query_params(query, "token")["token"]
+        session, user = authenticate(tok)
+        return api_message_get(session, user, query)
+    if path == "/api/search":
+        tok = token or query_params(query, "token")["token"]
+        session, user = authenticate(tok)
+        return api_search(session, user, query)
     if path == "/api/profile":
         tok = token or query_params(query, "token")["token"]
         session, user = authenticate(tok)
@@ -1260,8 +1467,12 @@ def dispatch_post(path: str, body: dict, token: str) -> dict:
         return api_messages_send(session, user, body)
     if path == "/api/messages/edit":
         return api_messages_edit(session, user, body)
+    if path == "/api/messages/delete":
+        return api_messages_delete(session, user, body)
     if path == "/api/messages/react":
         return api_messages_react(session, user, body)
+    if path == "/api/typing":
+        return api_typing(session, user, body)
     if path == "/api/pings/read":
         return api_pings_read(session, user, body)
     raise ApiError(404, "Неизвестный путь")
@@ -1276,6 +1487,8 @@ def init_app(db_path: str):
     with CACHE_LOCK:
         PROFILE_CACHE.clear()
         GAME_CACHE.clear()
+    with TYPING_LOCK:
+        TYPING.clear()
 
 
 class DermoHandler(BaseHTTPRequestHandler):

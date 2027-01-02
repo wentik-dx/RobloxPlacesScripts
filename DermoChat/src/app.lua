@@ -5,22 +5,23 @@ local Net = require("net")
 local Markdown = require("markdown")
 local ChatView = require("chatview")
 local Profile = require("profile")
+local Locale = require("locale")
 
 local App = {}
 App.__index = App
 
 local C = Theme.C
 local F = Theme.F
-local VERSION = "1.0.0"
+local VERSION = "26.2"
 
 local DEFAULT_EMOJIS = { "👍", "❤️", "😂", "😮", "😢", "😡", "🔥", "💀", "🎉", "👀", "🤔", "✅" }
 
 local NAV_ITEMS = {
-    { id = "global", label = "Global" },
-    { id = "dm", label = "DM" },
-    { id = "groups", label = "Группы" },
-    { id = "friends", label = "Друзья" },
-    { id = "settings", label = "Настройки" },
+    { id = "global", icon = "globe", key = "nav_global" },
+    { id = "dm", icon = "message-square", key = "nav_dm" },
+    { id = "groups", icon = "users", key = "nav_groups" },
+    { id = "friends", icon = "user-round-plus", key = "nav_friends" },
+    { id = "settings", icon = "settings", key = "nav_settings" },
 }
 
 local function dmChannel(a, b)
@@ -110,7 +111,9 @@ end
 function App.new()
     local self = setmetatable({}, App)
     self.running = true
+    self.localeBindings = {}
     self.config = Util.loadConfig()
+    Locale.set(self.config.language)
     self.placeId = 0
     self.jobId = ""
     self.tz = Util.tzOffsetMinutes()
@@ -141,9 +144,10 @@ function App.new()
         selectedGroupId = nil,
         connected = false,
         connecting = false,
-        connectionLabel = "Подключение…",
+        connectionLabel = Locale.t("connecting"),
         connectedAt = 0,
         gameCache = {},
+        typing = {},
     }
     self.state = state
 
@@ -182,12 +186,84 @@ function App.new()
     self:applyCoreChatVisibility()
     self:setTab("global")
     self:setPanelVisible(true)
+    if self.config.autoexec then
+        local autoexecFile = Net.installAutoexec(self.config.serverUrl)
+        if autoexecFile and autoexecFile ~= self.config.autoexecPath then
+            self.config.autoexecPath = autoexecFile
+            self:persistConfig()
+        end
+    end
     self:refreshEverything()
     self:updateUiScale()
     self:startNetworking()
 
-    print("[Dermo] Chat v" .. VERSION .. " загружен. Сервер: " .. tostring(self.config.serverUrl))
+    print("[Dermo] " .. Locale.t("loaded_log", { v = VERSION, url = tostring(self.config.serverUrl) }))
     return self
+end
+
+function App:bindText(inst, key, prop)
+    if not inst then
+        return inst
+    end
+    self.localeBindings = self.localeBindings or {}
+    self.localeBindings[#self.localeBindings + 1] = { inst = inst, key = key, prop = prop or "Text" }
+    if prop == "PlaceholderText" then
+        inst.PlaceholderText = Locale.t(key)
+    else
+        inst[prop or "Text"] = Locale.t(key)
+    end
+    return inst
+end
+
+function App:applyLocaleBindings()
+    for _, binding in ipairs(self.localeBindings or {}) do
+        local inst = binding.inst
+        if inst then
+            local value = Locale.t(binding.key)
+            if binding.prop == "PlaceholderText" then
+                inst.PlaceholderText = value
+            else
+                inst[binding.prop or "Text"] = value
+            end
+        end
+    end
+    if self.nav then
+        for _, item in ipairs(NAV_ITEMS) do
+            local nav = self.nav[item.id]
+            if nav and nav.label then
+                nav.label.Text = Locale.t(item.key)
+            end
+        end
+    end
+    if self.chat and self.chat.onLocaleChanged then
+        self.chat:onLocaleChanged()
+    end
+    self:refreshSettingsUI()
+    if self.friendsListContent then
+        self:refreshFriendsList()
+    end
+    if self.dmListContent then
+        self:refreshDMList()
+    end
+    if self.groupsListContent then
+        self:refreshGroupsList()
+    end
+    self:updateChatHeader(self.chat)
+    self:updateConnectionUI()
+end
+
+function App:setLanguage(lang, silent)
+    lang = Locale.set(lang)
+    local changed = self.config.language ~= lang
+    self.config.language = lang
+    if changed then
+        self:persistConfig()
+    end
+    self:applyLocaleBindings()
+    if not silent then
+        self:toast(Locale.t("language_changed"), "success")
+    end
+    return lang
 end
 
 function App:buildRoot()
@@ -215,7 +291,8 @@ function App:buildRoot()
         Enabled = true,
     }, parentGui)
 
-    self.toggleButton = Theme.button(self.root, "D", {
+    self.toggleButton = Theme.button(self.root, "", {
+        Name = "DermoToggleButton",
         AnchorPoint = Vector2.new(0, 0),
         Position = UDim2.new(0, 12, 0, 10),
         Size = UDim2.new(0, 44, 0, 44),
@@ -225,8 +302,15 @@ function App:buildRoot()
         TextSize = 20,
         ZIndex = 20,
         Visible = false,
-    }, 22)
+    }, 14)
     Theme.stroke(self.toggleButton, Color3.fromRGB(14, 16, 22), 2)
+    Theme.gradient(self.toggleButton, Color3.fromRGB(108, 124, 255), Color3.fromRGB(176, 92, 255), 45)
+    Theme.icon(self.toggleButton, "message-square", {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(0.5, 0, 0.5, 0),
+        ImageColor3 = C.white,
+        ZIndex = 21,
+    }, 20)
     self.toggleButton.MouseEnter:Connect(function()
         self.toggleButton.BackgroundColor3 = Color3.fromRGB(108, 144, 255)
     end)
@@ -272,14 +356,13 @@ function App:buildPanel()
         BackgroundColor3 = C.accent2,
         ZIndex = 8,
     }, 10)
-    Theme.label(logo, "D", {
-        Size = UDim2.new(1, 0, 1, 0),
-        Font = F.black,
-        TextSize = 18,
-        TextColor3 = C.white,
-        TextXAlignment = Enum.TextXAlignment.Center,
+    Theme.gradient(logo, Color3.fromRGB(108, 124, 255), Color3.fromRGB(176, 92, 255), 45)
+    Theme.icon(logo, "sparkles", {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(0.5, 0, 0.5, 0),
+        ImageColor3 = C.white,
         ZIndex = 9,
-    })
+    }, 18)
     Theme.label(self.sidebar, "Dermo", {
         Position = UDim2.new(0, 58, 0, 11),
         Size = UDim2.new(0, 108, 0, 24),
@@ -288,7 +371,7 @@ function App:buildPanel()
         TextColor3 = C.text,
         ZIndex = 8,
     })
-    self.onlineCountLabel = Theme.label(self.sidebar, "Подключение…", {
+    self.onlineCountLabel = Theme.label(self.sidebar, Locale.t("connecting"), {
         Position = UDim2.new(0, 58, 0, 34),
         Size = UDim2.new(1, -72, 0, 15),
         Font = F.regular,
@@ -297,29 +380,27 @@ function App:buildPanel()
         TextTruncate = Enum.TextTruncate.AtEnd,
         ZIndex = 8,
     })
-    local closeBtn = Theme.button(self.sidebar, "×", {
+    local closeBtn = Theme.iconButton(self.sidebar, "x", {
+        Name = "DermoClosePanel",
         AnchorPoint = Vector2.new(1, 0),
-        Position = UDim2.new(1, -6, 0, 4),
+        Position = UDim2.new(1, -8, 0, 8),
         Size = UDim2.new(0, 24, 0, 24),
         BackgroundTransparency = 1,
-        TextSize = 22,
-        Font = F.regular,
-        TextColor3 = C.muted,
         ZIndex = 9,
-    }, false)
-    closeBtn.MouseButton1Click:Connect(function()
+    }, function()
         self:setPanelVisible(false)
-    end)
+    end, { iconSize = 14, radius = 6, iconColor = C.muted, hoverColor = C.hover })
+    self.closePanelBtn = closeBtn
     Theme.divider(self.sidebar, { Position = UDim2.new(0, 0, 0, 64), ZIndex = 7 })
 
-    Theme.label(self.sidebar, "НАВИГАЦИЯ", {
+    self.navSectionLabel = self:bindText(Theme.label(self.sidebar, "", {
         Position = UDim2.new(0, 16, 0, 78),
         Size = UDim2.new(0, 160, 0, 14),
         Font = F.semibold,
         TextSize = 10,
         TextColor3 = C.faint,
         ZIndex = 8,
-    })
+    }), "nav_section")
 
     self.nav = {}
     local navStartY = 100
@@ -344,9 +425,16 @@ function App:buildPanel()
             ZIndex = 9,
         }, btn)
         Theme.corner(bar, 2)
-        local label = Theme.label(btn, item.label, {
-            Position = UDim2.new(0, 16, 0, 0),
-            Size = UDim2.new(1, -82, 1, 0),
+        local icon = Theme.icon(btn, item.icon, {
+            Position = UDim2.new(0, 14, 0.5, -9),
+            AnchorPoint = Vector2.new(0, 0.5),
+            Size = UDim2.new(0, 18, 0, 18),
+            ImageColor3 = C.muted,
+            ZIndex = 9,
+        })
+        local label = Theme.label(btn, Locale.t(item.key), {
+            Position = UDim2.new(0, 42, 0, 0),
+            Size = UDim2.new(1, -88, 1, 0),
             Font = F.semibold,
             TextSize = 14,
             TextColor3 = C.muted,
@@ -371,7 +459,7 @@ function App:buildPanel()
                 btn.BackgroundTransparency = 1
             end
         end)
-        self.nav[itemId] = { button = btn, label = label, badge = badge, bar = bar }
+        self.nav[itemId] = { button = btn, label = label, badge = badge, bar = bar, icon = icon, key = item.key }
     end
 
     -- Sidebar footer with local account
@@ -457,15 +545,15 @@ function App:buildDMTab()
         BorderSizePixel = 0,
         ZIndex = 9,
     }, listPanel)
-    Theme.label(listPanel, "ЛИЧНЫЕ СООБЩЕНИЯ", {
+    self:bindText(Theme.label(listPanel, "", {
         Position = UDim2.new(0, 14, 0, 14),
         Size = UDim2.new(1, -28, 0, 14),
         Font = F.semibold,
         TextSize = 10,
         TextColor3 = C.faint,
         ZIndex = 9,
-    })
-    self.dmListHint = Theme.label(listPanel, "Друзей пока нет.\nДобавьте друга во вкладке «Друзья», чтобы начать переписку.", {
+    }), "dm_section")
+    self.dmListHint = self:bindText(Theme.label(listPanel, "", {
         Position = UDim2.new(0, 14, 0, 50),
         Size = UDim2.new(1, -28, 0, 70),
         Font = F.regular,
@@ -474,14 +562,17 @@ function App:buildDMTab()
         TextWrapped = true,
         TextYAlignment = Enum.TextYAlignment.Top,
         ZIndex = 9,
-    })
+    }), "dm_empty_hint")
     self.dmListScroll = Theme.create("ScrollingFrame", {
         Position = UDim2.new(0, 0, 0, 46),
         Size = UDim2.new(1, 0, 1, -46),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
         CanvasSize = UDim2.new(0, 0, 0, 0),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        ScrollingEnabled = true,
         ScrollBarThickness = 3,
+        ScrollBarImageColor3 = C.accent,
         ScrollingDirection = Enum.ScrollingDirection.Y,
         ClipsDescendants = true,
         ZIndex = 9,
@@ -518,7 +609,7 @@ function App:buildDMTab()
         Visible = false,
         ZIndex = 9,
     }, self.dmConvHost)
-    Theme.label(self.dmEmptyConv, "Личные сообщения", {
+    self:bindText(Theme.label(self.dmEmptyConv, "", {
         AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.new(0.5, 0, 0.5, -48),
         Size = UDim2.new(1, -40, 0, 26),
@@ -526,8 +617,8 @@ function App:buildDMTab()
         TextSize = 18,
         TextXAlignment = Enum.TextXAlignment.Center,
         ZIndex = 10,
-    })
-    Theme.label(self.dmEmptyConv, "Выберите друга слева или добавьте нового.", {
+    }), "dm_title")
+    self:bindText(Theme.label(self.dmEmptyConv, "", {
         AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.new(0.5, 0, 0.5, -18),
         Size = UDim2.new(1, -50, 0, 20),
@@ -535,16 +626,18 @@ function App:buildDMTab()
         TextColor3 = C.muted,
         TextXAlignment = Enum.TextXAlignment.Center,
         ZIndex = 10,
-    })
-    local goFriends = Theme.button(self.dmEmptyConv, "Открыть друзей", {
+    }), "dm_empty_sub")
+    local goFriends = self:bindText(Theme.button(self.dmEmptyConv, "", {
         AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.new(0.5, 0, 0.5, 24),
-        Size = UDim2.new(0, 140, 0, 34),
+        Size = UDim2.new(0, 154, 0, 34),
         BackgroundColor3 = C.accent,
         TextColor3 = C.white,
         TextSize = 13,
         ZIndex = 10,
-    }, 8)
+    }, 8), "open_friends")
+    Theme.pad(goFriends, 0, 10, 0, 26)
+    Theme.attachIcon(goFriends, "users", { size = 14, offset = 10, color = C.white })
     goFriends.MouseButton1Click:Connect(function()
         self:setTab("friends")
     end)
@@ -565,44 +658,47 @@ function App:buildGroupsTab()
         BorderSizePixel = 0,
         ZIndex = 9,
     }, listPanel)
-    Theme.label(listPanel, "ГРУППЫ", {
+    self:bindText(Theme.label(listPanel, "", {
         Position = UDim2.new(0, 14, 0, 17),
         Size = UDim2.new(0, 100, 0, 14),
         Font = F.semibold,
         TextSize = 10,
         TextColor3 = C.faint,
         ZIndex = 9,
-    })
-    local createBtn = Theme.button(listPanel, "+ Создать", {
+    }), "groups_section")
+    local createBtn = self:bindText(Theme.button(listPanel, "", {
         Name = "DermoCreateGroupButton",
         AnchorPoint = Vector2.new(1, 0),
         Position = UDim2.new(1, -10, 0, 10),
-        Size = UDim2.new(0, 84, 0, 28),
+        Size = UDim2.new(0, 96, 0, 28),
         BackgroundColor3 = C.accent,
         TextColor3 = C.white,
         TextSize = 12,
         ZIndex = 9,
-    }, 7)
+    }, 7), "create_group")
     self.groupCreateBtn = createBtn
     createBtn.MouseButton1Click:Connect(function()
         self:openGroupModal("create")
     end)
-    self.groupsListHint = Theme.label(listPanel, "Групп пока нет.\nСоздайте группу и добавьте до 10 друзей.", {
+    self.groupsListHint = self:bindText(Theme.label(listPanel, "", {
         Position = UDim2.new(0, 14, 0, 56),
-        Size = UDim2.new(1, -28, 0, 64),
+        Size = UDim2.new(1, -28, 0, 78),
         TextSize = 12,
         TextColor3 = C.muted,
         TextWrapped = true,
         TextYAlignment = Enum.TextYAlignment.Top,
         ZIndex = 9,
-    })
+    }), "groups_empty_hint")
     self.groupsListScroll = Theme.create("ScrollingFrame", {
         Position = UDim2.new(0, 0, 0, 48),
         Size = UDim2.new(1, 0, 1, -48),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
         CanvasSize = UDim2.new(0, 0, 0, 0),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        ScrollingEnabled = true,
         ScrollBarThickness = 3,
+        ScrollBarImageColor3 = C.accent,
         ScrollingDirection = Enum.ScrollingDirection.Y,
         ClipsDescendants = true,
         ZIndex = 9,
@@ -639,7 +735,7 @@ function App:buildGroupsTab()
         Visible = false,
         ZIndex = 9,
     }, self.groupsConvHost)
-    Theme.label(self.groupsEmptyConv, "Групповые чаты", {
+    self:bindText(Theme.label(self.groupsEmptyConv, "", {
         AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.new(0.5, 0, 0.5, -48),
         Size = UDim2.new(1, -40, 0, 26),
@@ -647,8 +743,8 @@ function App:buildGroupsTab()
         TextSize = 18,
         TextXAlignment = Enum.TextXAlignment.Center,
         ZIndex = 10,
-    })
-    Theme.label(self.groupsEmptyConv, "Создайте группу с друзьями — до 10 человек.", {
+    }), "groups_title")
+    self:bindText(Theme.label(self.groupsEmptyConv, "", {
         AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.new(0.5, 0, 0.5, -18),
         Size = UDim2.new(1, -50, 0, 20),
@@ -656,16 +752,18 @@ function App:buildGroupsTab()
         TextColor3 = C.muted,
         TextXAlignment = Enum.TextXAlignment.Center,
         ZIndex = 10,
-    })
-    local goCreate = Theme.button(self.groupsEmptyConv, "Создать группу", {
+    }), "groups_empty_sub")
+    local goCreate = self:bindText(Theme.button(self.groupsEmptyConv, "", {
         AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.new(0.5, 0, 0.5, 24),
-        Size = UDim2.new(0, 150, 0, 34),
+        Size = UDim2.new(0, 168, 0, 34),
         BackgroundColor3 = C.accent,
         TextColor3 = C.white,
         TextSize = 13,
         ZIndex = 10,
-    }, 8)
+    }, 8), "create_group_title")
+    Theme.pad(goCreate, 0, 10, 0, 26)
+    Theme.attachIcon(goCreate, "plus", { size = 14, offset = 11, color = C.white })
     goCreate.MouseButton1Click:Connect(function()
         self:openGroupModal("create")
     end)
@@ -679,33 +777,34 @@ function App:buildFriendsTab()
         BorderSizePixel = 0,
         ZIndex = 8,
     }, tab)
-    Theme.label(header, "Друзья", {
+    self:bindText(Theme.label(header, "", {
         Position = UDim2.new(0, 20, 0, 12),
         Size = UDim2.new(1, -40, 0, 24),
         Font = F.bold,
         TextSize = 20,
         ZIndex = 9,
-    })
-    Theme.label(header, "Добавляйте игроков по нику Roblox и пишите им в DM", {
+    }), "friends_title")
+    self:bindText(Theme.label(header, "", {
         Position = UDim2.new(0, 20, 0, 40),
         Size = UDim2.new(1, -40, 0, 18),
         TextSize = 12,
         TextColor3 = C.muted,
         ZIndex = 9,
-    })
+    }), "friends_subtitle")
     Theme.divider(header, { Position = UDim2.new(0, 0, 1, -1), ZIndex = 9 })
 
-    self.friendInput = Theme.textbox(tab, "Ник игрока в Roblox…", {
+    self.friendInput = Theme.textbox(tab, Locale.t("friend_input_placeholder"), {
         Position = UDim2.new(0, 20, 0, 86),
         Size = UDim2.new(1, -176, 0, 38),
         ZIndex = 9,
     })
+    self:bindText(self.friendInput, "friend_input_placeholder", "PlaceholderText")
     self.friendInput.FocusLost:Connect(function(enterPressed)
         if enterPressed then
             self:addFriendFromInput()
         end
     end)
-    self.addFriendButton = Theme.button(tab, "Добавить", {
+    self.addFriendButton = self:bindText(Theme.button(tab, "", {
         AnchorPoint = Vector2.new(1, 0),
         Position = UDim2.new(1, -20, 0, 86),
         Size = UDim2.new(0, 140, 0, 38),
@@ -713,12 +812,14 @@ function App:buildFriendsTab()
         TextColor3 = C.white,
         TextSize = 13,
         ZIndex = 9,
-    }, 8)
+    }, 8), "add")
+    Theme.pad(self.addFriendButton, 0, 10, 0, 26)
+    Theme.attachIcon(self.addFriendButton, "user-plus", { size = 14, offset = 10, color = C.white })
     self.addFriendButton.MouseButton1Click:Connect(function()
         self:addFriendFromInput()
     end)
 
-    self.friendsCountLabel = Theme.label(tab, "Друзья · 0", {
+    self.friendsCountLabel = Theme.label(tab, Locale.t("friends_count", { n = 0 }), {
         Position = UDim2.new(0, 20, 0, 136),
         Size = UDim2.new(1, -40, 0, 18),
         Font = F.semibold,
@@ -733,6 +834,8 @@ function App:buildFriendsTab()
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
         CanvasSize = UDim2.new(0, 0, 0, 0),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        ScrollingEnabled = true,
         ScrollBarThickness = 4,
         ScrollBarImageColor3 = C.accent,
         ScrollingDirection = Enum.ScrollingDirection.Y,
@@ -756,7 +859,7 @@ function App:buildFriendsTab()
     layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
         self.friendsScroll.CanvasSize = UDim2.new(0, 0, 0, layout.AbsoluteContentSize.Y + 30)
     end)
-    self.friendsEmptyLabel = Theme.label(self.friendsScroll, "У вас пока нет друзей.\nДобавьте первого по нику Roblox выше.", {
+    self.friendsEmptyLabel = self:bindText(Theme.label(self.friendsScroll, "", {
         Position = UDim2.new(0, 0, 0, 36),
         Size = UDim2.new(1, 0, 0, 60),
         TextSize = 13,
@@ -765,7 +868,7 @@ function App:buildFriendsTab()
         TextXAlignment = Enum.TextXAlignment.Center,
         TextYAlignment = Enum.TextYAlignment.Top,
         ZIndex = 9,
-    })
+    }), "friends_empty")
 end
 
 function App:buildSettingsTab()
@@ -776,30 +879,34 @@ function App:buildSettingsTab()
         BorderSizePixel = 0,
         ZIndex = 8,
     }, tab)
-    Theme.label(header, "Настройки", {
+    self:bindText(Theme.label(header, "", {
         Position = UDim2.new(0, 20, 0, 12),
         Size = UDim2.new(1, -40, 0, 24),
         Font = F.bold,
         TextSize = 20,
         ZIndex = 9,
-    })
-    Theme.label(header, "Подключение, интерфейс и автозапуск Dermo", {
+    }), "settings_title")
+    self:bindText(Theme.label(header, "", {
         Position = UDim2.new(0, 20, 0, 40),
         Size = UDim2.new(1, -40, 0, 18),
         TextSize = 12,
         TextColor3 = C.muted,
         ZIndex = 9,
-    })
+    }), "settings_subtitle")
     Theme.divider(header, { Position = UDim2.new(0, 0, 1, -1), ZIndex = 9 })
 
     self.settingsScroll = Theme.create("ScrollingFrame", {
+        Name = "DermoSettingsScroll",
         Position = UDim2.new(0, 0, 0, 72),
         Size = UDim2.new(1, 0, 1, -72),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
         CanvasSize = UDim2.new(0, 0, 0, 0),
-        ScrollBarThickness = 4,
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        ScrollingEnabled = true,
+        ScrollBarThickness = 5,
         ScrollBarImageColor3 = C.accent,
+        ScrollBarImageTransparency = 0.15,
         ScrollingDirection = Enum.ScrollingDirection.Y,
         ClipsDescendants = true,
         ZIndex = 8,
@@ -811,7 +918,7 @@ function App:buildSettingsTab()
         BorderSizePixel = 0,
         ZIndex = 8,
     }, self.settingsScroll)
-    Theme.pad(content, 16, 22, 24, 22)
+    Theme.pad(content, 16, 22, 32, 22)
     local layout = Instance.new("UIListLayout")
     layout.FillDirection = Enum.FillDirection.Vertical
     layout.SortOrder = Enum.SortOrder.LayoutOrder
@@ -819,11 +926,17 @@ function App:buildSettingsTab()
     layout.Parent = content
     self.settingsContent = content
     self.settingsLayout = layout
-    layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
-        self.settingsScroll.CanvasSize = UDim2.new(0, 0, 0, layout.AbsoluteContentSize.Y + 40)
-    end)
+    local function updateSettingsCanvas()
+        local height = layout.AbsoluteContentSize.Y + 56
+        if height < 780 then
+            height = 780
+        end
+        self.settingsScroll.CanvasSize = UDim2.new(0, 0, 0, height)
+    end
+    self.updateSettingsCanvas = updateSettingsCanvas
+    layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(updateSettingsCanvas)
 
-    local function makeCard(title, height, order)
+    local function makeCard(titleKey, iconName, height, order)
         local card = Theme.rounded(content, {
             Size = UDim2.new(1, 0, 0, height),
             BackgroundColor3 = C.panel,
@@ -831,28 +944,43 @@ function App:buildSettingsTab()
             ZIndex = 9,
         }, 12)
         Theme.stroke(card, C.border, 1)
-        Theme.label(card, title, {
-            Position = UDim2.new(0, 18, 0, 14),
-            Size = UDim2.new(1, -36, 0, 20),
+        Theme.gradient(card, Color3.fromRGB(32, 36, 56), Color3.fromRGB(22, 24, 36), 90)
+        local tile = Theme.rounded(card, {
+            Position = UDim2.new(0, 16, 0, 12),
+            Size = UDim2.new(0, 28, 0, 28),
+            BackgroundColor3 = C.accentDim,
+            ZIndex = 10,
+        }, 8)
+        Theme.icon(tile, iconName, {
+            Position = UDim2.new(0, 5, 0, 5),
+            Size = UDim2.new(0, 18, 0, 18),
+            ImageColor3 = C.accent,
+            ZIndex = 11,
+        })
+        self:bindText(Theme.label(card, "", {
+            Position = UDim2.new(0, 52, 0, 14),
+            Size = UDim2.new(1, -68, 0, 24),
             Font = F.bold,
             TextSize = 15,
             ZIndex = 10,
-        })
+        }), titleKey)
         return card
     end
 
     -- Server card
-    local serverCard = makeCard("Сервер", 150, 1)
-    Theme.label(serverCard, "Запустите server.py на ПК и укажите адрес из строки LAN", {
+    local serverCard = makeCard("card_server", "wifi", 150, 1)
+    self:bindText(Theme.label(serverCard, "", {
         Position = UDim2.new(0, 18, 0, 38),
-        Size = UDim2.new(1, -36, 0, 18),
-        TextSize = 12,
+        Size = UDim2.new(1, -36, 0, 30),
+        TextSize = 11,
         TextColor3 = C.muted,
+        TextWrapped = true,
+        TextYAlignment = Enum.TextYAlignment.Top,
         ZIndex = 10,
-    })
+    }), "server_desc")
     self.serverUrlBox = Theme.textbox(serverCard, "http://192.168.0.10:9876", {
-        Position = UDim2.new(0, 18, 0, 66),
-        Size = UDim2.new(1, -164, 0, 38),
+        Position = UDim2.new(0, 18, 0, 76),
+        Size = UDim2.new(1, -176, 0, 38),
         ZIndex = 10,
     })
     self.serverUrlBox.FocusLost:Connect(function(enterPressed)
@@ -860,76 +988,111 @@ function App:buildSettingsTab()
             self:applyServerUrl()
         end
     end)
-    local connectBtn = Theme.button(serverCard, "Подключиться", {
+    local connectBtn = self:bindText(Theme.button(serverCard, "", {
         AnchorPoint = Vector2.new(1, 0),
-        Position = UDim2.new(1, -18, 0, 66),
-        Size = UDim2.new(0, 128, 0, 38),
+        Position = UDim2.new(1, -18, 0, 76),
+        Size = UDim2.new(0, 140, 0, 38),
         BackgroundColor3 = C.accent,
         TextColor3 = C.white,
         TextSize = 13,
         ZIndex = 10,
-    }, 8)
+    }, 8), "connect_btn")
+    Theme.pad(connectBtn, 0, 10, 0, 28)
+    Theme.attachIcon(connectBtn, "zap", { size = 14, offset = 11, color = C.white })
     connectBtn.MouseButton1Click:Connect(function()
         self:applyServerUrl()
     end)
-    self.connStatusLabel = Theme.label(serverCard, "Статус: подключение…", {
-        Position = UDim2.new(0, 18, 0, 116),
+    self.connStatusLabel = Theme.label(serverCard, Locale.t("status_connecting"), {
+        Position = UDim2.new(0, 18, 0, 122),
         Size = UDim2.new(1, -36, 0, 18),
-        TextSize = 12,
+        TextSize = 11,
         TextColor3 = C.muted,
         TextTruncate = Enum.TextTruncate.AtEnd,
         ZIndex = 10,
     })
 
     -- Interface card
-    local uiCard = makeCard("Интерфейс", 112, 2)
-    Theme.label(uiCard, "Replace Original", {
+    local uiCard = makeCard("card_interface", "palette", 114, 2)
+    self:bindText(Theme.label(uiCard, "", {
         Position = UDim2.new(0, 18, 0, 42),
         Size = UDim2.new(1, -100, 0, 20),
         Font = F.semibold,
         TextSize = 14,
         ZIndex = 10,
-    })
-    Theme.label(uiCard, "Скрыть оригинальный чат Roblox и показать кнопку Dermo на его месте", {
+    }), "replace_title")
+    self:bindText(Theme.label(uiCard, "", {
         Position = UDim2.new(0, 18, 0, 64),
-        Size = UDim2.new(1, -100, 0, 32),
+        Size = UDim2.new(1, -100, 0, 36),
         TextSize = 11,
         TextColor3 = C.muted,
         TextWrapped = true,
         TextYAlignment = Enum.TextYAlignment.Top,
         ZIndex = 10,
-    })
+    }), "replace_desc")
     self.replaceToggle = Theme.toggle(uiCard, self.config.replaceOriginal, function(value)
         self:setReplaceOriginal(value)
     end)
     self.replaceToggle.frame.Position = UDim2.new(1, -58, 0, 44)
     self.replaceToggle.frame.ZIndex = 11
 
-    -- Autoexec card
-    local autoexecCard = makeCard("Autoexec", 136, 3)
-    Theme.label(autoexecCard, "Добавить в autoexec", {
-        Position = UDim2.new(0, 18, 0, 42),
-        Size = UDim2.new(1, -100, 0, 20),
-        Font = F.semibold,
-        TextSize = 14,
-        ZIndex = 10,
-    })
-    Theme.label(autoexecCard, "Сохранить загрузчик в папку autoexec исполнителя, чтобы Dermo запускался сам", {
-        Position = UDim2.new(0, 18, 0, 64),
-        Size = UDim2.new(1, -100, 0, 32),
+    -- Language card
+    local langCard = makeCard("card_language", "languages", 132, 3)
+    self:bindText(Theme.label(langCard, "", {
+        Position = UDim2.new(0, 18, 0, 40),
+        Size = UDim2.new(1, -36, 0, 32),
         TextSize = 11,
         TextColor3 = C.muted,
         TextWrapped = true,
         TextYAlignment = Enum.TextYAlignment.Top,
         ZIndex = 10,
-    })
+    }), "language_desc")
+    self.langButtons = {}
+    local function makeLangButton(lang, key, x)
+        local btn = self:bindText(Theme.button(langCard, "", {
+            Name = "DermoLang_" .. lang,
+            Position = UDim2.new(0, x, 0, 82),
+            Size = UDim2.new(0, 122, 0, 34),
+            BackgroundColor3 = C.panel2,
+            TextColor3 = C.muted,
+            TextSize = 13,
+            ZIndex = 10,
+        }, 9), key)
+        btn.MouseButton1Click:Connect(function()
+            if Locale.get() ~= lang then
+                self:setLanguage(lang)
+            end
+        end)
+        self.langButtons[lang] = btn
+    end
+    makeLangButton("en", "lang_english", 18)
+    makeLangButton("ru", "lang_russian", 148)
+    self:refreshLanguageButtons()
+
+    -- Autoexec card
+    local autoexecCard = makeCard("card_autoexec", "terminal", 142, 4)
+    self:bindText(Theme.label(autoexecCard, "", {
+        Position = UDim2.new(0, 18, 0, 42),
+        Size = UDim2.new(1, -100, 0, 20),
+        Font = F.semibold,
+        TextSize = 14,
+        ZIndex = 10,
+    }), "autoexec_title")
+    self:bindText(Theme.label(autoexecCard, "", {
+        Position = UDim2.new(0, 18, 0, 64),
+        Size = UDim2.new(1, -100, 0, 36),
+        TextSize = 11,
+        TextColor3 = C.muted,
+        TextWrapped = true,
+        TextYAlignment = Enum.TextYAlignment.Top,
+        ZIndex = 10,
+    }), "autoexec_desc")
     self.autoexecToggle = Theme.toggle(autoexecCard, self.config.autoexec, function(value)
         self:setAutoexec(value)
     end)
     self.autoexecToggle.frame.Position = UDim2.new(1, -58, 0, 44)
     self.autoexecToggle.frame.ZIndex = 11
-    self.autoexecStatusLabel = Theme.label(autoexecCard, "Статус: выключено", {
-        Position = UDim2.new(0, 18, 0, 106),
+    self.autoexecStatusLabel = Theme.label(autoexecCard, Locale.t("autoexec_status_off"), {
+        Position = UDim2.new(0, 18, 0, 110),
         Size = UDim2.new(1, -36, 0, 18),
         TextSize = 11,
         TextColor3 = C.muted,
@@ -938,16 +1101,16 @@ function App:buildSettingsTab()
     })
 
     -- About card
-    local aboutCard = makeCard("О чате", 112, 4)
+    local aboutCard = makeCard("card_about", "info", 124, 5)
     self.aboutVersionLabel = Theme.label(aboutCard, "", {
-        Position = UDim2.new(0, 18, 0, 42),
+        Position = UDim2.new(0, 18, 0, 44),
         Size = UDim2.new(1, -36, 0, 18),
         TextSize = 12,
         TextColor3 = C.muted,
         ZIndex = 10,
     })
     self.aboutAccountLabel = Theme.label(aboutCard, "", {
-        Position = UDim2.new(0, 18, 0, 62),
+        Position = UDim2.new(0, 18, 0, 66),
         Size = UDim2.new(1, -36, 0, 18),
         TextSize = 12,
         TextColor3 = C.muted,
@@ -955,13 +1118,31 @@ function App:buildSettingsTab()
         ZIndex = 10,
     })
     self.aboutServerLabel = Theme.label(aboutCard, "", {
-        Position = UDim2.new(0, 18, 0, 82),
+        Position = UDim2.new(0, 18, 0, 88),
         Size = UDim2.new(1, -36, 0, 18),
         TextSize = 12,
         TextColor3 = C.muted,
         TextTruncate = Enum.TextTruncate.AtEnd,
         ZIndex = 10,
     })
+    Util.spawn(function()
+        Util.wait(0.05)
+        if self.settingsScroll then
+            updateSettingsCanvas()
+        end
+    end)
+end
+
+function App:refreshLanguageButtons()
+    if not self.langButtons then
+        return
+    end
+    local current = Locale.get()
+    for lang, btn in pairs(self.langButtons) do
+        local active = lang == current
+        btn.BackgroundColor3 = active and C.accent or C.panel2
+        btn.TextColor3 = active and C.white or C.muted
+    end
 end
 
 function App:buildOverlays()
@@ -1067,6 +1248,12 @@ function App:setupChatCtx()
         end,
         getGameInfo = function(placeId, callback)
             self:getGameInfo(placeId, callback)
+        end,
+        getTyping = function(channel)
+            return (self.state.typing and self.state.typing[channel]) or {}
+        end,
+        getEmojis = function()
+            return self.state.emojis or DEFAULT_EMOJIS
         end,
     }
 end
@@ -1206,6 +1393,9 @@ function App:refreshNav()
             nav.button.BackgroundColor3 = C.panel2
             nav.bar.Visible = isActive
             nav.label.TextColor3 = isActive and C.text or C.muted
+            if nav.icon then
+                nav.icon.ImageColor3 = isActive and C.accent or C.muted
+            end
         end
     end
 end
@@ -1278,12 +1468,27 @@ function App:updateChatHeader(chat)
     end
     local state = self.state
     local channel = chat.channel
+    local searchAction = {
+        id = "search",
+        icon = "search",
+        iconSize = 15,
+        width = 32,
+        onClick = function()
+            chat:toggleSearch()
+        end,
+    }
     if channel == "global" then
-        chat:setHeader('<font color="#F1F3F8"><b>Global</b></font>', "Общий чат Dermo · сейчас онлайн: " .. tostring(self:onlineCount()))
+        chat:setHeader(
+            '<font color="#F1F3F8"><b>' .. Locale.t("nav_global") .. '</b></font>',
+            Locale.t("global_subtitle", { n = self:onlineCount() })
+        )
         chat:setActions({
+            searchAction,
             {
-                text = "Обновить",
-                width = 84,
+                id = "refresh",
+                icon = "refresh-cw",
+                iconSize = 15,
+                width = 32,
                 onClick = function()
                     chat:reload()
                 end,
@@ -1319,12 +1524,17 @@ function App:updateChatHeader(chat)
             title = '<font color="#F1F3F8"><b>'
                 .. Markdown.escapeRich(peer.displayName or peer.username or "User") .. "</b></font>"
         end
-        local status = online and '<font color="#4ADE80">в сети Dermo</font>' or '<font color="#94A3B8">не в сети</font>'
+        local status = online
+            and ('<font color="#4ADE80">' .. Locale.t("dm_status_online") .. "</font>")
+            or ('<font color="#94A3B8">' .. Locale.t("dm_status_offline") .. "</font>")
         chat:setHeader(title, "@" .. Markdown.escapeRich(peer.username or "unknown") .. " · " .. status)
         chat:setActions({
+            searchAction,
             {
-                text = "Профиль",
-                width = 86,
+                id = "profile",
+                icon = "user-round",
+                iconSize = 15,
+                width = 32,
                 onClick = function()
                     self:openProfile(peer)
                 end,
@@ -1342,8 +1552,11 @@ function App:updateChatHeader(chat)
             end
         end
         if not group then
-            chat:setHeader('<font color="#F1F3F8"><b>Группа</b></font>', "Групповой чат")
-            chat:setActions({})
+            chat:setHeader(
+                '<font color="#F1F3F8"><b>' .. Locale.t("header_group_fallback") .. '</b></font>',
+                Locale.t("header_group_sub")
+            )
+            chat:setActions({ searchAction })
             return
         end
         local onlineMembers = 0
@@ -1354,23 +1567,27 @@ function App:updateChatHeader(chat)
         end
         local memberCount = #(group.members or {})
         chat:setHeader(
-            '<font color="#F1F3F8"><b>' .. Markdown.escapeRich(group.name or "Группа") .. "</b></font>",
-            "Участников: " .. tostring(memberCount) .. " · в сети Dermo: " .. tostring(onlineMembers)
+            '<font color="#F1F3F8"><b>' .. Markdown.escapeRich(group.name or Locale.t("group_default_name")) .. "</b></font>",
+            Locale.t("group_header_sub", { n = memberCount, online = onlineMembers })
         )
         local isOwner = tonumber(group.ownerId) == tonumber(state.self.id)
-        local actions = {}
+        local actions = { searchAction }
         if isOwner then
             actions[#actions + 1] = {
-                text = "Изменить",
-                width = 86,
+                id = "edit",
+                icon = "pencil",
+                iconSize = 15,
+                width = 32,
                 onClick = function()
                     self:openGroupModal("edit", group)
                 end,
             }
         end
         actions[#actions + 1] = {
-            text = isOwner and "Удалить" or "Выйти",
-            width = 80,
+            id = "leave",
+            icon = isOwner and "trash-2" or "log-out",
+            iconSize = 15,
+            width = 32,
             danger = true,
             onClick = function()
                 self:confirmLeaveGroup(group)
@@ -1593,7 +1810,7 @@ function App:refreshGroupsList()
                 onlineMembers = onlineMembers + 1
             end
         end
-        Theme.label(row, tostring(group.name or "Группа"), {
+        Theme.label(row, tostring(group.name or Locale.t("group_default_name")), {
             Position = UDim2.new(0, 54, 0, 8),
             Size = UDim2.new(1, -86, 0, 18),
             Font = F.semibold,
@@ -1601,7 +1818,7 @@ function App:refreshGroupsList()
             TextTruncate = Enum.TextTruncate.AtEnd,
             ZIndex = 11,
         })
-        Theme.label(row, #(group.members or {}) .. " уч. · " .. onlineMembers .. " онлайн", {
+        Theme.label(row, Locale.t("group_members_short", { n = #(group.members or {}), online = onlineMembers }), {
             Position = UDim2.new(0, 54, 0, 28),
             Size = UDim2.new(1, -86, 0, 16),
             TextSize = 11,
@@ -1673,7 +1890,7 @@ function App:refreshFriendsList()
     clearGuiChildren(self.friendsListContent)
     local friends = self.state.friends or {}
     self.friendsEmptyLabel.Visible = #friends == 0
-    self.friendsCountLabel.Text = "Друзья · " .. tostring(#friends)
+    self.friendsCountLabel.Text = Locale.t("friends_count", { n = #friends })
     local state = self.state
     for index, friend in ipairs(friends) do
         local row = Theme.rounded(self.friendsListContent, {
@@ -1714,40 +1931,35 @@ function App:refreshFriendsList()
             TextTruncate = Enum.TextTruncate.AtEnd,
             ZIndex = 11,
         })
-        local dmBtn = Theme.button(row, "DM", {
+        local dmBtn = Theme.iconButton(row, "message-square", {
+            Name = "DermoFriendDM",
             AnchorPoint = Vector2.new(1, 0),
-            Position = UDim2.new(1, -240, 0, 16),
-            Size = UDim2.new(0, 70, 0, 30),
+            Position = UDim2.new(1, -232, 0, 16),
+            Size = UDim2.new(0, 32, 0, 30),
             BackgroundColor3 = C.accent,
-            TextColor3 = C.white,
-            TextSize = 12,
             ZIndex = 11,
-        }, 8)
-        dmBtn.MouseButton1Click:Connect(function()
+        }, function()
             self:openDMWith(friend)
-        end)
-        local profileBtn = Theme.button(row, "Профиль", {
+        end, { iconSize = 15, radius = 8, iconColor = C.white, hoverColor = Color3.fromRGB(124, 138, 255) })
+        local profileBtn = Theme.iconButton(row, "user-round", {
+            Name = "DermoFriendProfile",
             AnchorPoint = Vector2.new(1, 0),
-            Position = UDim2.new(1, -164, 0, 16),
-            Size = UDim2.new(0, 74, 0, 30),
-            BackgroundColor3 = C.panel2,
-            TextSize = 11,
+            Position = UDim2.new(1, -194, 0, 16),
+            Size = UDim2.new(0, 32, 0, 30),
             ZIndex = 11,
-        }, 8)
-        profileBtn.MouseButton1Click:Connect(function()
+        }, function()
             self:openProfile(friend)
-        end)
-        local removeBtn = Theme.button(row, "Удалить", {
+        end, { iconSize = 15, radius = 8, hoverColor = C.hover })
+        local removeBtn = Theme.iconButton(row, "trash-2", {
+            Name = "DermoFriendRemove",
             AnchorPoint = Vector2.new(1, 0),
-            Position = UDim2.new(1, -84, 0, 16),
-            Size = UDim2.new(0, 74, 0, 30),
+            Position = UDim2.new(1, -156, 0, 16),
+            Size = UDim2.new(0, 32, 0, 30),
             BackgroundColor3 = C.redDim,
-            TextSize = 11,
             ZIndex = 11,
-        }, 8)
-        removeBtn.MouseButton1Click:Connect(function()
+        }, function()
             self:confirmRemoveFriend(friend)
-        end)
+        end, { iconSize = 15, radius = 8, iconColor = C.red, hoverColor = Color3.fromRGB(112, 44, 56) })
     end
 end
 
@@ -1769,32 +1981,32 @@ function App:addFriendFromInput()
     local name = Util.trim(self.friendInput.Text or "")
     name = name:gsub("^@+", "")
     if name == "" then
-        self:toast("Введите ник игрока в Roblox", "error")
+        self:toast(Locale.t("enter_friend_name"), "error")
         return
     end
     if #name > 20 or not name:match("^[%w_]+$") then
-        self:toast("Ник может содержать только латинские буквы, цифры и _ (до 20 символов)", "error")
+        self:toast(Locale.t("invalid_friend_name"), "error")
         return
     end
     if not self.state.connected then
-        self:toast("Нет соединения с сервером", "error")
+        self:toast(Locale.t("no_server_connection"), "error")
         return
     end
     self.addingFriend = true
-    self.addFriendButton.Text = "Поиск…"
+    self.addFriendButton.Text = Locale.t("searching")
     self.addFriendButton.Active = false
     Util.spawn(function()
         local data, err = Net.addFriendByName(name)
         self.addingFriend = false
-        self.addFriendButton.Text = "Добавить"
+        self.addFriendButton.Text = Locale.t("add")
         self.addFriendButton.Active = true
         if data then
             self.friendInput.Text = ""
             self:setFriends(data.friends or self.state.friends)
             local target = data.friend or {}
-            self:toast("Добавлен в друзья: " .. tostring(target.displayName or target.username or name), "success")
+            self:toast(Locale.t("friend_added", { name = tostring(target.displayName or target.username or name) }), "success")
         else
-            self:toast(tostring(err or "Не удалось добавить друга"), "error")
+            self:toast(tostring(err or Locale.t("friend_add_failed")), "error")
         end
     end)
 end
@@ -1804,18 +2016,20 @@ function App:confirmRemoveFriend(friend)
         return
     end
     self:showConfirm(
-        "Удалить из друзей?",
-        "Игрок " .. tostring(friend.displayName or friend.username) .. " (@"
-            .. tostring(friend.username or "unknown") .. ") будет удалён из вашего списка друзей.",
-        "Удалить",
+        Locale.t("remove_friend_title"),
+        Locale.t("remove_friend_msg", {
+            name = tostring(friend.displayName or friend.username),
+            username = tostring(friend.username or "unknown"),
+        }),
+        Locale.t("remove_btn"),
         function()
             Util.spawn(function()
                 local data, err = Net.removeFriend(friend.id)
                 if data then
                     self:setFriends(data.friends or self.state.friends)
-                    self:toast("Удалено из друзей: " .. tostring(friend.displayName or friend.username), "success")
+                    self:toast(Locale.t("friend_removed", { name = tostring(friend.displayName or friend.username) }), "success")
                 else
-                    self:toast(tostring(err or "Не удалось удалить друга"), "error")
+                    self:toast(tostring(err or Locale.t("friend_remove_failed")), "error")
                 end
             end)
         end
@@ -1909,7 +2123,7 @@ function App:showConfirm(title, message, confirmText, onConfirm)
         ZIndex = 2,
     }, 14)
     Theme.stroke(card, C.border, 1)
-    Theme.label(card, title or "Подтверждение", {
+    Theme.label(card, title or Locale.t("confirm"), {
         Position = UDim2.new(0, 22, 0, 18),
         Size = UDim2.new(1, -44, 0, 24),
         Font = F.bold,
@@ -1925,10 +2139,10 @@ function App:showConfirm(title, message, confirmText, onConfirm)
         TextYAlignment = Enum.TextYAlignment.Top,
         ZIndex = 3,
     })
-    local cancelBtn = Theme.button(card, "Отмена", {
+    local cancelBtn = Theme.button(card, Locale.t("cancel"), {
         AnchorPoint = Vector2.new(1, 1),
-        Position = UDim2.new(1, -128, 1, -18),
-        Size = UDim2.new(0, 100, 0, 34),
+        Position = UDim2.new(1, -132, 1, -18),
+        Size = UDim2.new(0, 104, 0, 34),
         BackgroundColor3 = C.panel2,
         TextSize = 13,
         ZIndex = 3,
@@ -1936,10 +2150,10 @@ function App:showConfirm(title, message, confirmText, onConfirm)
     cancelBtn.MouseButton1Click:Connect(function()
         self:closeConfirm()
     end)
-    local confirmBtn = Theme.button(card, confirmText or "Подтвердить", {
+    local confirmBtn = Theme.button(card, confirmText or Locale.t("confirm_btn"), {
         AnchorPoint = Vector2.new(1, 1),
         Position = UDim2.new(1, -22, 1, -18),
-        Size = UDim2.new(0, 100, 0, 34),
+        Size = UDim2.new(0, 104, 0, 34),
         BackgroundColor3 = C.red,
         TextColor3 = C.white,
         TextSize = 12,
@@ -2002,42 +2216,40 @@ function App:openGroupModal(mode, group)
     }, 14)
     Theme.stroke(card, C.border, 1)
 
-    Theme.label(card, mode == "edit" and "Редактировать группу" or "Новая группа", {
+    Theme.label(card, mode == "edit" and Locale.t("edit_group_title") or Locale.t("new_group_title"), {
         Position = UDim2.new(0, 22, 0, 18),
         Size = UDim2.new(1, -70, 0, 26),
         Font = F.bold,
         TextSize = 18,
         ZIndex = 3,
     })
-    local closeBtn = Theme.button(card, "×", {
+    local closeBtn = Theme.iconButton(card, "x", {
+        Name = "DermoGroupModalClose",
         AnchorPoint = Vector2.new(1, 0),
         Position = UDim2.new(1, -12, 0, 12),
         Size = UDim2.new(0, 30, 0, 30),
         BackgroundTransparency = 1,
-        TextSize = 22,
-        TextColor3 = C.muted,
         ZIndex = 3,
-    }, false)
-    closeBtn.MouseButton1Click:Connect(function()
+    }, function()
         if not self.groupModalBusy then
             self:closeGroupModal()
         end
-    end)
+    end, { iconSize = 15, radius = 7, iconColor = C.muted, hoverColor = C.hover })
 
-    Theme.label(card, "Название", {
+    Theme.label(card, Locale.t("name_label"), {
         Position = UDim2.new(0, 22, 0, 58),
         Size = UDim2.new(1, -44, 0, 16),
         TextSize = 12,
         TextColor3 = C.muted,
         ZIndex = 3,
     })
-    local nameBox = Theme.textbox(card, "Например, «Катка с друзьями»", {
+    local nameBox = Theme.textbox(card, Locale.t("name_placeholder"), {
         Position = UDim2.new(0, 22, 0, 78),
         Size = UDim2.new(1, -44, 0, 38),
         Text = group and group.name or "",
         ZIndex = 3,
     })
-    Theme.label(card, "Участники · только друзья · максимум 10", {
+    Theme.label(card, Locale.t("members_label"), {
         Position = UDim2.new(0, 22, 0, 130),
         Size = UDim2.new(1, -44, 0, 16),
         TextSize = 12,
@@ -2094,6 +2306,8 @@ function App:openGroupModal(mode, group)
         BackgroundColor3 = C.input,
         BorderSizePixel = 0,
         CanvasSize = UDim2.new(0, 0, 0, 0),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        ScrollingEnabled = true,
         ScrollBarThickness = 4,
         ScrollBarImageColor3 = C.accent,
         ScrollingDirection = Enum.ScrollingDirection.Y,
@@ -2131,14 +2345,14 @@ function App:openGroupModal(mode, group)
             count = count + 1
         end
         selectedCount = count
-        counter.Text = "Выбрано друзей: " .. tostring(count) .. " / 10"
+        counter.Text = Locale.t("selected_count", { n = count })
         counter.TextColor3 = count >= 10 and C.orange or C.muted
     end
 
     local function renderCandidates()
         clearGuiChildren(content)
         if #candidates == 0 then
-            local empty = Theme.label(content, "У вас нет друзей для добавления.\nСначала добавьте друзей во вкладке «Друзья».", {
+            local empty = Theme.label(content, Locale.t("no_friends_for_group"), {
                 Size = UDim2.new(1, 0, 0, 56),
                 TextSize = 12,
                 TextColor3 = C.muted,
@@ -2170,12 +2384,11 @@ function App:openGroupModal(mode, group)
             }, 6)
             if isSelected then
                 Theme.stroke(box, C.accent, 1)
-                Theme.label(box, "✓", {
-                    Size = UDim2.new(1, 0, 1, 0),
-                    Font = F.bold,
-                    TextSize = 13,
-                    TextColor3 = C.white,
-                    TextXAlignment = Enum.TextXAlignment.Center,
+                Theme.icon(box, "check", {
+                    AnchorPoint = Vector2.new(0.5, 0.5),
+                    Position = UDim2.new(0.5, 0, 0.5, 0),
+                    Size = UDim2.new(0, 14, 0, 14),
+                    ImageColor3 = C.white,
                     ZIndex = 7,
                 })
             else
@@ -2191,7 +2404,7 @@ function App:openGroupModal(mode, group)
             })
             local sub = "@" .. tostring(candidate.username or "unknown")
             if candidate.nonFriend then
-                sub = sub .. " · уже в группе"
+                sub = sub .. " · " .. Locale.t("already_in_group")
             end
             Theme.label(row, sub, {
                 Position = UDim2.new(0, 42, 0, 24),
@@ -2207,7 +2420,7 @@ function App:openGroupModal(mode, group)
                     selected[cid] = nil
                 else
                     if selectedCount >= 10 then
-                        self:toast("В группу можно добавить не больше 10 друзей", "error")
+                        self:toast(Locale.t("group_members_toast"), "error")
                         return
                     end
                     selected[cid] = true
@@ -2220,7 +2433,7 @@ function App:openGroupModal(mode, group)
     end
     renderCandidates()
 
-    local cancelBtn = Theme.button(card, "Отмена", {
+    local cancelBtn = Theme.button(card, Locale.t("cancel"), {
         AnchorPoint = Vector2.new(1, 1),
         Position = UDim2.new(1, -156, 1, -16),
         Size = UDim2.new(0, 96, 0, 34),
@@ -2233,7 +2446,7 @@ function App:openGroupModal(mode, group)
             self:closeGroupModal()
         end
     end)
-    local submitBtn = Theme.button(card, mode == "edit" and "Сохранить" or "Создать", {
+    local submitBtn = Theme.button(card, mode == "edit" and Locale.t("save") or Locale.t("create"), {
         AnchorPoint = Vector2.new(1, 1),
         Position = UDim2.new(1, -22, 1, -16),
         Size = UDim2.new(0, 122, 0, 34),
@@ -2267,7 +2480,7 @@ function App:submitGroupModal()
     end
     local name = Util.trim(modal.nameBox.Text or "")
     if name == "" then
-        self:toast("Введите название группы", "error")
+        self:toast(Locale.t("group_name_required"), "error")
         return
     end
     local ids = {}
@@ -2278,15 +2491,15 @@ function App:submitGroupModal()
     end
     table.sort(ids)
     if #ids > 10 then
-        self:toast("В группе может быть не больше 10 друзей", "error")
+        self:toast(Locale.t("group_members_limit"), "error")
         return
     end
     if not self.state.connected then
-        self:toast("Нет соединения с сервером", "error")
+        self:toast(Locale.t("no_server_connection"), "error")
         return
     end
     self.groupModalBusy = true
-    modal.submitBtn.Text = "Сохранение…"
+    modal.submitBtn.Text = Locale.t("saving")
     modal.submitBtn.Active = false
     modal.submitBtn.BackgroundColor3 = C.panel2
     local mode = modal.mode
@@ -2303,10 +2516,10 @@ function App:submitGroupModal()
         end
         self.groupModalBusy = false
         if not data then
-            modal.submitBtn.Text = mode == "edit" and "Сохранить" or "Создать"
+            modal.submitBtn.Text = mode == "edit" and Locale.t("save") or Locale.t("create")
             modal.submitBtn.Active = true
             modal.submitBtn.BackgroundColor3 = C.accent
-            self:toast(tostring(err or "Не удалось сохранить группу"), "error")
+            self:toast(tostring(err or Locale.t("group_save_failed")), "error")
             return
         end
         local created = data.group
@@ -2323,7 +2536,10 @@ function App:submitGroupModal()
         end
         self:updateChatHeader(self.chat)
         self:refreshBadges()
-        self:toast(mode == "edit" and "Группа обновлена" or ("Группа создана: " .. name), "success")
+        self:toast(
+            mode == "edit" and Locale.t("group_saved") or Locale.t("group_created", { name = name }),
+            "success"
+        )
     end)
 end
 
@@ -2332,22 +2548,22 @@ function App:confirmLeaveGroup(group)
         return
     end
     local isOwner = tonumber(group.ownerId) == tonumber(self.state.self.id)
-    local title = isOwner and "Удалить группу?" or "Выйти из группы?"
+    local title = isOwner and Locale.t("delete_group_title") or Locale.t("leave_group_title")
     local message
     if isOwner then
-        message = "Вы владелец группы «" .. tostring(group.name) .. "». Группа и её история будут удалены для всех участников."
+        message = Locale.t("delete_group_msg", { name = tostring(group.name) })
     else
-        message = "Вы больше не будете видеть сообщения группы «" .. tostring(group.name) .. "»."
+        message = Locale.t("leave_group_msg", { name = tostring(group.name) })
     end
-    self:showConfirm(title, message, isOwner and "Удалить" or "Выйти", function()
+    self:showConfirm(title, message, isOwner and Locale.t("delete_btn") or Locale.t("leave"), function()
         if not self.state.connected then
-            self:toast("Нет соединения с сервером", "error")
+            self:toast(Locale.t("no_server_connection"), "error")
             return
         end
         Util.spawn(function()
             local data, err = Net.leaveGroup(group.id)
             if not data then
-                self:toast(tostring(err or "Не удалось выйти из группы"), "error")
+                self:toast(tostring(err or Locale.t("group_leave_failed")), "error")
                 return
             end
             self.state.groups = data.groups or {}
@@ -2360,7 +2576,7 @@ function App:confirmLeaveGroup(group)
             end
             self:updateChatHeader(self.chat)
             self:refreshBadges()
-            self:toast(isOwner and "Группа удалена" or "Вы вышли из группы", "success")
+            self:toast(isOwner and Locale.t("group_deleted") or Locale.t("group_left"), "success")
         end)
     end)
 end
@@ -2372,6 +2588,36 @@ function App:closeMenu()
     clearGuiChildren(self.menuLayer)
     self.menuLayer.Visible = false
     self.menuLayer.Active = false
+end
+
+function App:confirmDeleteMessage(msg, chat)
+    if type(msg) ~= "table" or not msg.id or not chat then
+        return
+    end
+    self:showConfirm(
+        Locale.t("delete_message_title"),
+        Locale.t("delete_message_msg"),
+        Locale.t("delete_btn"),
+        function()
+            if not self.state.connected then
+                self:toast(Locale.t("no_server_connection"), "error")
+                return
+            end
+            Util.spawn(function()
+                local data, err = Net.deleteMessage(msg.id)
+                if not data then
+                    self:toast(tostring(err or Locale.t("delete_failed")), "error")
+                    return
+                end
+                if data.message then
+                    chat:applyMessageDelete(data.message)
+                else
+                    chat:applyMessageDelete({ id = msg.id, deleted = true, text = "", reactions = {}, replyTo = nil })
+                end
+                self:toast(Locale.t("message_deleted"), "success")
+            end)
+        end
+    )
 end
 
 function App:openMessageMenu(msg, chat)
@@ -2413,18 +2659,20 @@ function App:openMessageMenu(msg, chat)
         end
     end)
 
+    local cardWidth = 228
     local card = Theme.rounded(layer, {
-        Size = UDim2.new(0, 212, 0, 132),
+        Name = "DermoMessageMenu",
+        Size = UDim2.new(0, cardWidth, 0, 132),
         Position = UDim2.new(0, 0, 0, 0),
         BackgroundColor3 = C.panel,
         ClipsDescendants = true,
         Active = true,
         ZIndex = 3,
-    }, 10)
-    Theme.stroke(card, C.border, 1)
+    }, 12)
+    Theme.stroke(card, C.borderHi, 1)
 
     local function positionCard(height)
-        local x = Util.clamp(mouse.X + 6, 8, math.max(8, vx - 212 - 8))
+        local x = Util.clamp(mouse.X + 6, 8, math.max(8, vx - cardWidth - 8))
         local y = Util.clamp(mouse.Y + 6, 8, math.max(8, vy - height - 8))
         card.Position = UDim2.new(0, x, 0, y)
     end
@@ -2437,33 +2685,31 @@ function App:openMessageMenu(msg, chat)
         local emojis = self.state.emojis or DEFAULT_EMOJIS
         local cols = 4
         local rows = math.max(1, math.ceil(#emojis / cols))
-        local height = 46 + rows * 40 + 8
-        card.Size = UDim2.new(0, 212, 0, height)
+        local height = 48 + rows * 40 + 8
+        card.Size = UDim2.new(0, cardWidth, 0, height)
         positionCard(height)
-        Theme.label(card, "Reactions", {
-            Position = UDim2.new(0, 32, 0, 8),
-            Size = UDim2.new(1, -80, 0, 26),
+        local title = Theme.label(card, Locale.t("reactions"), {
+            Position = UDim2.new(0, 44, 0, 8),
+            Size = UDim2.new(1, -56, 0, 30),
             Font = F.bold,
             TextSize = 14,
             ZIndex = 5,
         })
-        local back = Theme.button(card, "‹", {
+        local back = Theme.iconButton(card, "chevron-left", {
+            Name = "DermoMenuBack",
             Position = UDim2.new(0, 8, 0, 8),
-            Size = UDim2.new(0, 24, 0, 26),
+            Size = UDim2.new(0, 28, 0, 30),
             BackgroundTransparency = 1,
-            TextSize = 22,
-            TextColor3 = C.muted,
             ZIndex = 5,
-        }, false)
-        back.MouseButton1Click:Connect(function()
+        }, function()
             renderMainPanel()
-        end)
+        end, { iconSize = 16, radius = 7, iconColor = C.muted, hoverColor = C.hover })
         for index, emoji in ipairs(emojis) do
             local col = (index - 1) % cols
             local row = math.floor((index - 1) / cols)
             local btn = Theme.button(card, emoji, {
-                Position = UDim2.new(0, 12 + col * 47, 0, 42 + row * 40),
-                Size = UDim2.new(0, 42, 0, 34),
+                Position = UDim2.new(0, 12 + col * 51, 0, 44 + row * 40),
+                Size = UDim2.new(0, 46, 0, 34),
                 BackgroundColor3 = C.panel2,
                 TextSize = 18,
                 Font = F.regular,
@@ -2486,29 +2732,51 @@ function App:openMessageMenu(msg, chat)
     renderMainPanel = function()
         clearGuiChildren(card)
         local items = {}
-        items[#items + 1] = {
-            text = "Reactions",
-            hint = "›",
-            onClick = function()
-                renderReactionsPanel()
-            end,
-        }
         local selfUser = self.state.self
         local isOwn = selfUser and current.author and tonumber(current.author.id) == tonumber(selfUser.id)
-        if isOwn then
+        if not current.deleted then
             items[#items + 1] = {
-                text = "Редактировать",
-                hint = "",
+                text = Locale.t("reactions"),
+                icon = "smile",
+                hint = "chevron-right",
                 onClick = function()
-                    self:closeMenu()
-                    chat:beginEdit(current)
+                    renderReactionsPanel()
                 end,
             }
+            items[#items + 1] = {
+                text = Locale.t("reply"),
+                icon = "reply",
+                onClick = function()
+                    self:closeMenu()
+                    chat:beginReply(current)
+                end,
+            }
+            if type(current.text) == "string" and current.text ~= "" then
+                items[#items + 1] = {
+                    text = Locale.t("copy_text"),
+                    icon = "copy",
+                    onClick = function()
+                        self:closeMenu()
+                        Util.setClipboard(current.text)
+                        self:toast(Locale.t("copy_done"), "info")
+                    end,
+                }
+            end
+            if isOwn then
+                items[#items + 1] = {
+                    text = Locale.t("edit"),
+                    icon = "square-pen",
+                    onClick = function()
+                        self:closeMenu()
+                        chat:beginEdit(current)
+                    end,
+                }
+            end
         end
         if current.author and current.author.id then
             items[#items + 1] = {
-                text = "Профиль автора",
-                hint = "",
+                text = Locale.t("profile_author"),
+                icon = "user-round",
                 onClick = function()
                     local author = current.author
                     self:closeMenu()
@@ -2516,33 +2784,54 @@ function App:openMessageMenu(msg, chat)
                 end,
             }
         end
-        local height = 12 + #items * 38 + (#items - 1) * 4
-        card.Size = UDim2.new(0, 212, 0, height)
+        if isOwn and not current.deleted then
+            items[#items + 1] = {
+                text = Locale.t("delete_message"),
+                icon = "trash-2",
+                danger = true,
+                onClick = function()
+                    self:closeMenu()
+                    self:confirmDeleteMessage(current, chat)
+                end,
+            }
+        end
+        local height = 16 + #items * 42
+        if height < 68 then
+            height = 68
+        end
+        card.Size = UDim2.new(0, cardWidth, 0, height)
         positionCard(height)
         for index, item in ipairs(items) do
             local btn = Theme.button(card, "", {
+                Name = "DermoMenu_" .. tostring(item.icon),
                 Position = UDim2.new(0, 8, 0, 8 + (index - 1) * 42),
                 Size = UDim2.new(1, -16, 0, 38),
                 BackgroundColor3 = C.panel2,
-                BackgroundTransparency = 0.35,
+                BackgroundTransparency = 0.45,
                 Text = "",
                 AutoButtonColor = false,
                 ZIndex = 5,
-            }, 7)
-            Theme.label(btn, item.text, {
-                Position = UDim2.new(0, 10, 0, 0),
-                Size = UDim2.new(1, -36, 1, 0),
-                Font = F.semibold,
-                TextSize = 13,
+            }, 8)
+            Theme.icon(btn, item.icon, {
+                Position = UDim2.new(0, 12, 0, 11),
+                Size = UDim2.new(0, 16, 0, 16),
+                ImageColor3 = item.danger and C.red or C.muted,
                 ZIndex = 6,
             })
-            if item.hint ~= "" then
-                Theme.label(btn, item.hint, {
-                    Position = UDim2.new(1, -24, 0, 0),
-                    Size = UDim2.new(0, 16, 1, 0),
-                    TextSize = 18,
-                    TextColor3 = C.muted,
-                    TextXAlignment = Enum.TextXAlignment.Center,
+            Theme.label(btn, item.text, {
+                Position = UDim2.new(0, 38, 0, 0),
+                Size = UDim2.new(1, -66, 1, 0),
+                Font = F.semibold,
+                TextSize = 13,
+                TextColor3 = item.danger and C.red or C.text,
+                ZIndex = 6,
+            })
+            if item.hint then
+                Theme.icon(btn, item.hint, {
+                    AnchorPoint = Vector2.new(1, 0.5),
+                    Position = UDim2.new(1, -10, 0.5, 0),
+                    Size = UDim2.new(0, 14, 0, 14),
+                    ImageColor3 = C.muted,
                     ZIndex = 6,
                 })
             end
@@ -2551,7 +2840,7 @@ function App:openMessageMenu(msg, chat)
                 btn.BackgroundColor3 = C.hover
             end)
             btn.MouseLeave:Connect(function()
-                btn.BackgroundTransparency = 0.35
+                btn.BackgroundTransparency = 0.45
                 btn.BackgroundColor3 = C.panel2
             end)
             btn.MouseButton1Click:Connect(item.onClick)
@@ -2610,7 +2899,7 @@ end
 function App:joinGame(meta, msg)
     local placeId = tonumber(meta and meta.placeId) or 0
     if placeId < 1 then
-        self:toast("В сообщении не указан Place ID", "error")
+        self:toast(Locale.t("teleport_no_place"), "error")
         return
     end
     local jobId = tostring(meta and meta.jobId or "")
@@ -2621,7 +2910,7 @@ function App:joinGame(meta, msg)
         end)
     end
     if not player then
-        self:toast("Не удалось определить локального игрока", "error")
+        self:toast(Locale.t("teleport_no_player"), "error")
         return
     end
     local teleport = nil
@@ -2629,7 +2918,7 @@ function App:joinGame(meta, msg)
         teleport = game:GetService("TeleportService")
     end)
     if not teleport then
-        self:toast("TeleportService недоступен", "error")
+        self:toast(Locale.t("teleport_no_service"), "error")
         return
     end
     if jobId ~= "" and teleport.TeleportToPlaceInstance then
@@ -2637,7 +2926,7 @@ function App:joinGame(meta, msg)
             teleport:TeleportToPlaceInstance(placeId, jobId, player)
         end)
         if ok then
-            self:toast("Переход в игру…", "success")
+            self:toast(Locale.t("teleporting"), "success")
             return
         end
         self.lastTeleportError = tostring(err)
@@ -2646,9 +2935,12 @@ function App:joinGame(meta, msg)
         teleport:Teleport(placeId, player)
     end)
     if ok then
-        self:toast("Переход в игру #" .. tostring(placeId) .. "…", "success")
+        self:toast(Locale.t("teleporting_to", { id = tostring(placeId) }), "success")
     else
-        self:toast("Не удалось перейти в игру: " .. tostring(err or self.lastTeleportError or "ошибка"), "error")
+        self:toast(
+            Locale.t("teleport_failed", { err = tostring(err or self.lastTeleportError or Locale.t("error_unknown")) }),
+            "error"
+        )
     end
 end
 
@@ -2656,7 +2948,7 @@ end
 function App:persistConfig()
     local ok, err = Util.saveConfig(self.config)
     if not ok then
-        self:toast("Не удалось сохранить настройки: " .. tostring(err or "ошибка"), "error")
+        self:toast(Locale.t("settings_save_failed", { err = tostring(err or Locale.t("error_unknown")) }), "error")
     end
     return ok
 end
@@ -2676,31 +2968,36 @@ function App:updateConnectionUI()
     local state = self.state
     if self.onlineCountLabel then
         if state.connected then
-            self.onlineCountLabel.Text = "В сети Dermo: " .. tostring(self:onlineCount())
+            self.onlineCountLabel.Text = Locale.t("online_in_dermo", { n = self:onlineCount() })
             self.onlineCountLabel.TextColor3 = C.green
         else
-            self.onlineCountLabel.Text = state.connectionLabel or "Подключение…"
+            self.onlineCountLabel.Text = state.connectionLabel or Locale.t("connecting")
             self.onlineCountLabel.TextColor3 = C.muted
         end
     end
     if self.connStatusLabel then
         if state.connected then
-            self.connStatusLabel.Text = "Статус: подключено · " .. tostring(self.config.serverUrl)
+            self.connStatusLabel.Text = Locale.t("status_connected", { url = tostring(self.config.serverUrl) })
             self.connStatusLabel.TextColor3 = C.green
         else
             local err = self.lastConnectError
-            self.connStatusLabel.Text = "Статус: " .. tostring(state.connectionLabel or "нет соединения")
-                .. (err and (" · " .. tostring(err)) or "")
+            self.connStatusLabel.Text = Locale.t("status_disconnected", {
+                state = tostring(state.connectionLabel or Locale.t("no_connection")),
+            }) .. (err and (" · " .. tostring(err)) or "")
             self.connStatusLabel.TextColor3 = C.red
         end
     end
     if self.aboutServerLabel then
-        self.aboutServerLabel.Text = "Сервер: " .. tostring(self.config.serverUrl)
-            .. (state.connected and " · подключено" or " · офлайн")
+        self.aboutServerLabel.Text = Locale.t("about_server", {
+            url = tostring(self.config.serverUrl),
+            state = state.connected and Locale.t("server_state_connected") or Locale.t("server_state_offline"),
+        })
     end
     if self.aboutAccountLabel then
-        self.aboutAccountLabel.Text = "Аккаунт: @" .. tostring(state.self.username or "player")
-            .. " · ID " .. tostring(state.self.id or 0)
+        self.aboutAccountLabel.Text = Locale.t("about_account", {
+            username = tostring(state.self.username or "player"),
+            id = tostring(state.self.id or 0),
+        })
     end
     self:refreshSelfProfile()
 end
@@ -2721,16 +3018,23 @@ function App:refreshSettingsUI()
             if type(path) ~= "string" or path == "" then
                 path = "autoexec/DermoChat.lua"
             end
-            self.autoexecStatusLabel.Text = "Статус: активен · " .. path
+            self.autoexecStatusLabel.Text = Locale.t("autoexec_status_on", { path = path })
             self.autoexecStatusLabel.TextColor3 = C.green
         else
-            self.autoexecStatusLabel.Text = "Статус: выключено"
+            self.autoexecStatusLabel.Text = Locale.t("autoexec_status_off")
             self.autoexecStatusLabel.TextColor3 = C.muted
         end
     end
     if self.aboutVersionLabel then
-        self.aboutVersionLabel.Text = "Dermo Chat v" .. VERSION
-            .. (self.state.serverVersion and (" · сервер v" .. tostring(self.state.serverVersion)) or "")
+        self.aboutVersionLabel.Text = Locale.t("about_version", {
+            v = VERSION,
+            server = self.state.serverVersion
+                and Locale.t("server_version_suffix", { v = tostring(self.state.serverVersion) }) or "",
+        })
+    end
+    self:refreshLanguageButtons()
+    if self.updateSettingsCanvas then
+        self.updateSettingsCanvas()
     end
     self:updateConnectionUI()
 end
@@ -2742,7 +3046,7 @@ function App:setReplaceOriginal(value)
     if self.replaceToggle then
         self.replaceToggle:set(self.config.replaceOriginal)
     end
-    self:toast(self.config.replaceOriginal and "Оригинальный чат заменён на Dermo" or "Оригинальный чат возвращён", "info")
+    self:toast(self.config.replaceOriginal and Locale.t("replace_on") or Locale.t("replace_off"), "info")
 end
 
 function App:setAutoexec(enabled)
@@ -2756,10 +3060,10 @@ function App:setAutoexec(enabled)
                 self.autoexecToggle:set(true)
             end
             if self.autoexecStatusLabel then
-                self.autoexecStatusLabel.Text = "Статус: активен · " .. path
+                self.autoexecStatusLabel.Text = Locale.t("autoexec_status_on", { path = path })
                 self.autoexecStatusLabel.TextColor3 = C.green
             end
-            self:toast("Autoexec установлен: " .. path, "success")
+            self:toast(Locale.t("autoexec_installed", { path = path }), "success")
         else
             self.config.autoexec = false
             self.config.autoexecPath = ""
@@ -2767,11 +3071,12 @@ function App:setAutoexec(enabled)
             if self.autoexecToggle then
                 self.autoexecToggle:set(false)
             end
+            local reason = tostring(err or Locale.t("autoexec_unavailable"))
             if self.autoexecStatusLabel then
-                self.autoexecStatusLabel.Text = "Статус: ошибка · " .. tostring(err or "нет доступа к файлам")
+                self.autoexecStatusLabel.Text = Locale.t("autoexec_status_error", { err = reason })
                 self.autoexecStatusLabel.TextColor3 = C.red
             end
-            self:toast("Не удалось установить autoexec: " .. tostring(err or "ошибка"), "error")
+            self:toast(Locale.t("autoexec_failed", { err = reason }), "error")
         end
     else
         local ok, err = Net.removeAutoexec(self.config.autoexecPath)
@@ -2779,7 +3084,7 @@ function App:setAutoexec(enabled)
             if self.autoexecToggle then
                 self.autoexecToggle:set(true)
             end
-            self:toast("Не удалось удалить autoexec: " .. tostring(err or "ошибка"), "error")
+            self:toast(Locale.t("autoexec_remove_failed", { err = tostring(err or Locale.t("error_unknown")) }), "error")
             return
         end
         self.config.autoexec = false
@@ -2789,10 +3094,10 @@ function App:setAutoexec(enabled)
             self.autoexecToggle:set(false)
         end
         if self.autoexecStatusLabel then
-            self.autoexecStatusLabel.Text = "Статус: выключено"
+            self.autoexecStatusLabel.Text = Locale.t("autoexec_status_off")
             self.autoexecStatusLabel.TextColor3 = C.muted
         end
-        self:toast("Autoexec удалён", "info")
+        self:toast(Locale.t("autoexec_removed"), "info")
     end
 end
 
@@ -2800,12 +3105,12 @@ function App:applyServerUrl()
     local url = Util.trim(self.serverUrlBox.Text or "")
     url = url:gsub("/+$", "")
     if url == "" or not (url:match("^https?://[%w%.%-%_]+") or url:match("^https?://%[")) then
-        self:toast("Введите адрес вида http://192.168.0.10:9876", "error")
+        self:toast(Locale.t("enter_valid_url"), "error")
         self.serverUrlBox.Text = self.config.serverUrl
         return
     end
     if url == self.config.serverUrl and (self.state.connected or self.state.connecting) then
-        self:toast("Подключение уже использует этот адрес", "info")
+        self:toast(Locale.t("same_url"), "info")
         return
     end
     self.config.serverUrl = url
@@ -2816,11 +3121,11 @@ function App:applyServerUrl()
             self.config.autoexecPath = path
             self:persistConfig()
         else
-            self:toast("Не удалось обновить autoexec: " .. tostring(err or "ошибка"), "error")
+            self:toast(Locale.t("autoexec_update_failed", { err = tostring(err or Locale.t("error_unknown")) }), "error")
         end
     end
     self:refreshSettingsUI()
-    self:toast("Подключение к " .. self.config.serverUrl .. "…", "info")
+    self:toast(Locale.t("connecting_to", { url = self.config.serverUrl }), "info")
     self:connectServer("manual")
 end
 
@@ -3040,10 +3345,29 @@ end
 function App:updateOnlineCountLabel()
     if self.onlineCountLabel then
         if self.state.connected then
-            self.onlineCountLabel.Text = "В сети Dermo: " .. tostring(self:onlineCount())
+            self.onlineCountLabel.Text = Locale.t("online_in_dermo", { n = self:onlineCount() })
         else
-            self.onlineCountLabel.Text = self.state.connectionLabel or "Подключение…"
+            self.onlineCountLabel.Text = self.state.connectionLabel or Locale.t("connecting")
         end
+    end
+end
+
+function App:applyTyping(list)
+    local grouped = {}
+    for _, item in ipairs(list or {}) do
+        if type(item) == "table" and type(item.channel) == "string" then
+            local channel = item.channel
+            local bucket = grouped[channel]
+            if not bucket then
+                bucket = {}
+                grouped[channel] = bucket
+            end
+            bucket[#bucket + 1] = item
+        end
+    end
+    self.state.typing = grouped
+    if self.chat and self.chat.channel then
+        self.chat:updateTyping(grouped[self.chat.channel] or {})
     end
 end
 
@@ -3053,12 +3377,14 @@ function App:handleConnectionLost(reason)
     end
     self.state.connected = false
     self.state.connecting = true
-    self.state.connectionLabel = "Переподключение…"
+    self.state.connectionLabel = Locale.t("reconnecting")
     self.lastConnectError = reason
+    self.state.typing = {}
     Net.setToken(nil)
     if self.chat then
         self.chat:setComposerEnabled(false)
-        self.chat:showOverlay("Соединение потеряно.\nПереподключение…")
+        self.chat:updateTyping({})
+        self.chat:showOverlay(Locale.t("connection_lost"))
     end
     self:updateConnectionUI()
     self:connectServer("reconnect")
@@ -3073,17 +3399,19 @@ function App:connectServer(reason)
     local state = self.state
     state.connected = false
     state.connecting = true
-    state.connectionLabel = "Подключение…"
+    state.connectionLabel = Locale.t("connecting")
     self.pollInFlight = false
     self.lastConnectError = nil
     self.readBusy = {}
     self.readQueued = {}
+    state.typing = {}
     Net.setBase(self.config.serverUrl)
     Net.setToken(nil)
     if self.chat then
         self.chat:setComposerEnabled(false)
+        self.chat:updateTyping({})
         if self.chat.channel and not self.chat.loaded then
-            self.chat:showOverlay("Подключение к серверу…")
+            self.chat:showOverlay(Locale.t("connecting_server"))
         end
     end
     self:updateConnectionUI()
@@ -3109,7 +3437,7 @@ function App:connectServer(reason)
                 if boot then
                     state.connected = true
                     state.connecting = false
-                    state.connectionLabel = "Подключено"
+                    state.connectionLabel = Locale.t("connected")
                     state.connectedAt = Util.nowMs()
                     state.self = boot.self or join.self or state.self
                     state.serverVersion = join.version or boot.version or state.serverVersion
@@ -3125,6 +3453,7 @@ function App:connectServer(reason)
                     self:applyPings(boot.pings)
                     self:applyOnline(boot.online, boot.sameServer)
                     self:applyRoster(boot)
+                    self:applyTyping(boot.typing)
                     self:refreshSettingsUI()
                     if self.chat then
                         self.chat:setComposerEnabled(true)
@@ -3134,23 +3463,23 @@ function App:connectServer(reason)
                     end
                     self:updateChatHeader(self.chat)
                     if reason == "reconnect" then
-                        self:toast("Соединение с сервером восстановлено", "success")
+                        self:toast(Locale.t("connection_restored"), "success")
                     end
                     return
                 else
                     Net.setToken(nil)
-                    self.lastConnectError = bootErr or "ошибка загрузки данных"
+                    self.lastConnectError = bootErr or Locale.t("data_load_error")
                 end
             else
-                self.lastConnectError = joinErr or "сервер недоступен"
+                self.lastConnectError = joinErr or Locale.t("server_unreachable")
             end
-            state.connectionLabel = "Нет соединения"
+            state.connectionLabel = Locale.t("no_connection")
             self:updateConnectionUI()
             Util.wait(2.5)
             if not self.running or attempt ~= self.connectAttempt then
                 return
             end
-            state.connectionLabel = "Подключение…"
+            state.connectionLabel = Locale.t("connecting")
             self:updateConnectionUI()
         end
     end)
@@ -3177,13 +3506,16 @@ function App:pollOnce()
             return
         end
         if not data then
-            self:handleConnectionLost(err or "сервер недоступен")
+            self:handleConnectionLost(err or Locale.t("server_unreachable"))
             return
         end
         self.state.cursor = tonumber(data.cursor) or self.state.cursor or 0
         self:applyPings(data.pings)
         self:applyOnline(data.online, data.sameServer)
         self:applyRoster(data)
+        if data.typing ~= nil then
+            self:applyTyping(data.typing)
+        end
         local events = data.events or {}
         for _, ev in ipairs(events) do
             self:handleEvent(ev)

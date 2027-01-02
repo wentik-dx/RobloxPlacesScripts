@@ -1,35 +1,46 @@
--- Dermo Chat: colors, fonts and small GUI construction helpers.
+-- Dermo Chat: colors, fonts, icons and small GUI construction helpers.
 local Util = require("util")
+local Icons = require("icons")
 
 local Theme = {}
 
 Theme.C = {
-    bg = Color3.fromRGB(20, 21, 26),
-    sidebar = Color3.fromRGB(25, 27, 33),
-    panel = Color3.fromRGB(30, 32, 39),
-    panel2 = Color3.fromRGB(39, 42, 52),
-    input = Color3.fromRGB(23, 25, 31),
-    hover = Color3.fromRGB(47, 51, 63),
-    border = Color3.fromRGB(52, 56, 68),
-    text = Color3.fromRGB(238, 240, 246),
-    muted = Color3.fromRGB(148, 155, 170),
-    faint = Color3.fromRGB(100, 106, 120),
-    accent = Color3.fromRGB(88, 126, 255),
-    accent2 = Color3.fromRGB(126, 92, 255),
-    accentDim = Color3.fromRGB(52, 63, 110),
-    green = Color3.fromRGB(74, 222, 128),
-    cyan = Color3.fromRGB(124, 231, 255),
+    bg = Color3.fromRGB(11, 13, 20),
+    bg2 = Color3.fromRGB(15, 17, 27),
+    sidebar = Color3.fromRGB(16, 18, 28),
+    sidebarHi = Color3.fromRGB(23, 26, 40),
+    panel = Color3.fromRGB(22, 24, 36),
+    panel2 = Color3.fromRGB(31, 34, 50),
+    panelHi = Color3.fromRGB(38, 42, 62),
+    input = Color3.fromRGB(15, 17, 27),
+    hover = Color3.fromRGB(44, 49, 72),
+    border = Color3.fromRGB(46, 51, 74),
+    borderHi = Color3.fromRGB(76, 85, 128),
+    text = Color3.fromRGB(240, 242, 250),
+    muted = Color3.fromRGB(152, 160, 184),
+    faint = Color3.fromRGB(96, 104, 132),
+    accent = Color3.fromRGB(108, 124, 255),
+    accent2 = Color3.fromRGB(176, 92, 255),
+    accent3 = Color3.fromRGB(56, 189, 248),
+    accentDim = Color3.fromRGB(43, 48, 96),
+    accentDim2 = Color3.fromRGB(62, 44, 108),
+    green = Color3.fromRGB(52, 211, 153),
+    greenDim = Color3.fromRGB(22, 74, 58),
+    cyan = Color3.fromRGB(86, 208, 255),
     orange = Color3.fromRGB(255, 156, 56),
     orangeBg = Color3.fromRGB(92, 58, 28),
     orangeBgHover = Color3.fromRGB(108, 68, 32),
-    red = Color3.fromRGB(239, 68, 68),
-    redDim = Color3.fromRGB(88, 35, 39),
-    link = Color3.fromRGB(112, 168, 255),
+    red = Color3.fromRGB(248, 113, 113),
+    redDim = Color3.fromRGB(88, 34, 44),
+    link = Color3.fromRGB(128, 180, 255),
+    purple = Color3.fromRGB(196, 167, 255),
     white = Color3.fromRGB(255, 255, 255),
+    glass = Color3.fromRGB(255, 255, 255),
 }
 
 Theme.F = {
     regular = Enum.Font.Gotham,
+    medium = Enum.Font.GothamMedium,
     semibold = Enum.Font.GothamSemibold,
     bold = Enum.Font.GothamBold,
     black = Enum.Font.GothamBlack,
@@ -54,7 +65,9 @@ function Theme.create(className, props, parent)
     local inst = Instance.new(className)
     if props then
         for k, v in pairs(props) do
-            inst[k] = v
+            if v ~= nil then
+                inst[k] = v
+            end
         end
     end
     if parent then
@@ -97,6 +110,17 @@ function Theme.pad(inst, top, right, bottom, left)
     p.PaddingLeft = UDim.new(0, left)
     p.Parent = inst
     return p
+end
+
+function Theme.gradient(inst, c1, c2, rotation)
+    if type(ColorSequence) ~= "table" or type(ColorSequence.new) ~= "function" then
+        return nil
+    end
+    local g = Instance.new("UIGradient")
+    g.Color = ColorSequence.new(c1, c2)
+    g.Rotation = rotation or 90
+    g.Parent = inst
+    return g
 end
 
 function Theme.label(parent, text, props)
@@ -177,6 +201,14 @@ function Theme.rounded(parent, props, radius)
     return frame
 end
 
+function Theme.card(parent, props, radius)
+    local frame = Theme.rounded(parent, merge({
+        BackgroundColor3 = Theme.C.panel,
+    }, props), radius or 14)
+    Theme.stroke(frame, Theme.C.border, 1)
+    return frame
+end
+
 function Theme.divider(parent, props)
     return Theme.create("Frame", merge({
         BackgroundColor3 = Theme.C.border,
@@ -199,6 +231,72 @@ function Theme.clear(container)
     for _, child in ipairs(container:GetChildren()) do
         child:Destroy()
     end
+end
+
+-- Icons ------------------------------------------------------------------------
+-- All icons come from the 48px Lucide Roblox sprite atlas (see icons.lua).
+function Theme.icon(parent, name, props, size)
+    local opts = props or {}
+    local px = tonumber(size or opts.IconSize or 18) or 18
+    return Icons.create(parent, name, opts, px)
+end
+
+function Theme.applyIcon(imageLabel, name)
+    return Icons.apply(imageLabel, name)
+end
+
+-- Creates a square transparent-ish icon button with a centered Lucide icon.
+function Theme.iconButton(parent, iconName, props, onClick, opts)
+    opts = opts or {}
+    local defaults = {
+        BackgroundColor3 = Theme.C.panel2,
+        BackgroundTransparency = 0,
+        BorderSizePixel = 0,
+        AutoButtonColor = false,
+        Text = "",
+        Size = UDim2.new(0, 34, 0, 34),
+        ZIndex = 5,
+    }
+    local btn = Theme.create("TextButton", merge(defaults, props or {}), parent)
+    Theme.corner(btn, opts.radius or 9)
+    local icon = Theme.icon(btn, iconName, {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(0.5, 0, 0.5, 0),
+        ImageColor3 = opts.iconColor or Theme.C.text,
+        ZIndex = (tonumber(btn.ZIndex) or 1) + 1,
+    }, opts.iconSize or 18)
+    if opts.hoverColor then
+        btn.MouseEnter:Connect(function()
+            btn.BackgroundColor3 = opts.hoverColor
+        end)
+        btn.MouseLeave:Connect(function()
+            btn.BackgroundColor3 = props and props.BackgroundColor3 or Theme.C.panel2
+        end)
+    end
+    if onClick then
+        btn.MouseButton1Click:Connect(onClick)
+    end
+    return btn, icon
+end
+
+-- Adds an icon inside an existing TextButton without changing its Text.
+function Theme.attachIcon(btn, iconName, opts)
+    opts = opts or {}
+    local size = opts.size or 14
+    local offset = opts.offset or 8
+    local pos
+    if opts.side == "right" then
+        pos = UDim2.new(1, -(offset + size / 2), 0.5, 0)
+    else
+        pos = UDim2.new(0, offset + size / 2, 0.5, 0)
+    end
+    return Theme.icon(btn, iconName, {
+        Name = "Icon",
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = pos,
+        ImageColor3 = opts.color or Theme.C.text,
+        ZIndex = (tonumber(btn.ZIndex) or 1) + 1,
+    }, size)
 end
 
 function Theme.badge(parent, props)
@@ -248,25 +346,25 @@ end
 function Theme.toggle(parent, value, onChange)
     local state = value == true
     local track = Theme.button(parent, "", {
-        Size = UDim2.new(0, 40, 0, 22),
+        Size = UDim2.new(0, 42, 0, 24),
         BackgroundColor3 = state and Theme.C.accent or Theme.C.border,
-    }, 11)
+    }, 12)
     local knob = Theme.create("Frame", {
         AnchorPoint = Vector2.new(0, 0.5),
-        Size = UDim2.new(0, 16, 0, 16),
+        Size = UDim2.new(0, 18, 0, 18),
         BackgroundColor3 = Theme.C.white,
         BorderSizePixel = 0,
         ZIndex = 3,
     }, track)
-    Theme.corner(knob, 8)
+    Theme.corner(knob, 9)
 
     local toggle = { frame = track }
     local function render()
         track.BackgroundColor3 = state and Theme.C.accent or Theme.C.border
         if state then
-            knob.Position = UDim2.new(1, -20, 0.5, 0)
+            knob.Position = UDim2.new(1, -21, 0.5, 0)
         else
-            knob.Position = UDim2.new(0, 4, 0.5, 0)
+            knob.Position = UDim2.new(0, 3, 0.5, 0)
         end
     end
 
@@ -356,12 +454,12 @@ function Theme.applyAvatarImage(element, fallbackLabel, userId, imageUrl, guard)
 end
 
 local AVATAR_BG = {
-    Color3.fromRGB(72, 91, 180),
-    Color3.fromRGB(112, 78, 174),
-    Color3.fromRGB(45, 128, 132),
-    Color3.fromRGB(156, 88, 62),
-    Color3.fromRGB(82, 126, 84),
-    Color3.fromRGB(154, 76, 118),
+    Color3.fromRGB(84, 96, 210),
+    Color3.fromRGB(132, 86, 214),
+    Color3.fromRGB(44, 150, 158),
+    Color3.fromRGB(186, 96, 68),
+    Color3.fromRGB(74, 142, 88),
+    Color3.fromRGB(178, 80, 132),
 }
 
 function Theme.avatar(parent, user, size, onClick, props)

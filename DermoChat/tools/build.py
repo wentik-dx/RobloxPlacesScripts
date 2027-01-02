@@ -10,11 +10,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "src"
 DEFAULT_OUT = ROOT / "chat.lua"
-VERSION = "1.0.0"
+VERSION = "26.2"
 
 MODULE_ORDER = [
     "json",
     "util",
+    "locale",
+    "icons",
     "net",
     "markdown",
     "theme",
@@ -47,10 +49,10 @@ BOOTSTRAP = """local function __dermoRequire(name)
     end
     local factory = __dermoModules[name]
     if not factory then
-        error("[Dermo] Неизвестный модуль: " .. tostring(name), 2)
+        error("[Dermo] Unknown module: " .. tostring(name), 2)
     end
     if __dermoLoading[name] then
-        error("[Dermo] Циклическая зависимость модуля: " .. tostring(name), 2)
+        error("[Dermo] Circular module dependency: " .. tostring(name), 2)
     end
     __dermoLoading[name] = true
     local ok, result = pcall(factory, __dermoRequire)
@@ -81,7 +83,7 @@ local __dermoOk, __dermoErr = xpcall(__dermoRunInit, function(err)
 end)
 
 if not __dermoOk then
-    warn("[Dermo] Ошибка запуска: " .. tostring(__dermoErr))
+    warn("[Dermo] Startup error: " .. tostring(__dermoErr))
 end
 """
 

@@ -301,11 +301,16 @@ function M.configPaths()
 end
 
 local function cleanConfig(cfg)
+    local language = tostring(cfg.language or "en"):lower()
+    if language ~= "ru" then
+        language = "en"
+    end
     return {
         serverUrl = type(cfg.serverUrl) == "string" and cfg.serverUrl or DEFAULT_SERVER,
         replaceOriginal = cfg.replaceOriginal ~= false,
         autoexec = cfg.autoexec == true,
         autoexecPath = type(cfg.autoexecPath) == "string" and cfg.autoexecPath or "",
+        language = language,
     }
 end
 
@@ -315,6 +320,7 @@ function M.defaultConfig()
         replaceOriginal = true,
         autoexec = false,
         autoexecPath = "",
+        language = "en",
     }
     if type(M.env.DermoServerUrl) == "string" and M.env.DermoServerUrl ~= "" then
         cfg.serverUrl = M.env.DermoServerUrl
