@@ -399,7 +399,7 @@ local JSON = require("json")
 
 local M = {}
 
-local DEFAULT_SERVER = "http://127.0.0.1:9876"
+local DEFAULT_SERVER = "https://critically-cultured-skater.cloudpub.ru"
 local activeConfigPath = nil
 
 function M.getEnv()
@@ -806,13 +806,14 @@ local Util = require("util")
 local M = {}
 
 local DEFAULT_CHAT_URL = "https://raw.githubusercontent.com/wentik-dx/RobloxPlacesScripts/main/DermoChat/chat.lua"
-local baseUrl = "http://127.0.0.1:9876"
+local DEFAULT_BASE_URL = "https://critically-cultured-skater.cloudpub.ru"
+local baseUrl = DEFAULT_BASE_URL
 local token = nil
 
 function M.setBase(url)
     baseUrl = tostring(url or ""):gsub("/+$", "")
     if baseUrl == "" then
-        baseUrl = "http://127.0.0.1:9876"
+        baseUrl = DEFAULT_BASE_URL
     end
 end
 

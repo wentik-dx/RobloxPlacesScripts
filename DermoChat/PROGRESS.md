@@ -1,6 +1,13 @@
 # Dermo Chat — прогресс
 
-Статус: **1.0.0 реализован и проверен** (2026-01-02).
+Статус: **1.0.1: реализовано, проверено и опубликовано через CloudPub** (2026-01-02).
+
+## Публикация
+
+- `server.py` запущен на порту `9876` (SQLite: `dermo_chat.db`).
+- Туннель CloudPub: `clo publish http 9876` → `https://critically-cultured-skater.cloudpub.ru` (GUID `a02c4125-e3f5-4b66-8368-68be17a89d8b`).
+- Адрес туннеля подставлен по умолчанию в `loader.lua`, `src/util.lua`, `src/net.lua` и `chat.lua`.
+- Проверка: `GET https://critically-cultured-skater.cloudpub.ru/health` возвращает `{"ok":true,...}`.
 
 ## Что сделано
 

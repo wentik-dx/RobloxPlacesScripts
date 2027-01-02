@@ -3,7 +3,7 @@ local JSON = require("json")
 
 local M = {}
 
-local DEFAULT_SERVER = "http://127.0.0.1:9876"
+local DEFAULT_SERVER = "https://critically-cultured-skater.cloudpub.ru"
 local activeConfigPath = nil
 
 function M.getEnv()

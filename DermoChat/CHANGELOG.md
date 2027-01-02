@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.1 — 2026-01-02
+
+- Опубликован сервер через CloudPub-туннель: `clo publish http 9876` → `https://critically-cultured-skater.cloudpub.ru`.
+- Адрес туннеля стал сервером по умолчанию в `loader.lua`, `src/util.lua`, `src/net.lua` и собранном `chat.lua` — клиент в executor'е подключается к серверу сразу после запуска `loader.lua`, без `getgenv().DermoServerUrl`.
+- `README.md`: добавлен раздел про CloudPub, обновлены команды запуска, troubleshooting и раздел безопасности.
+- `tests/test_core.lua`: обновлена проверка сервера по умолчанию.
+
 ## 1.0.0 — 2026-01-02
 
 Первый релиз Dermo Chat.

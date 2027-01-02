@@ -1,9 +1,9 @@
 -- Dermo Chat loader for Roblox executors.
--- Edit SERVER_URL to your PC's LAN address (server.py prints it on startup),
--- or set getgenv().DermoServerUrl before running this script.
+-- По умолчанию используется опубликованный CloudPub-туннель к server.py (порт 9876).
+-- Адрес можно переопределить до запуска: getgenv().DermoServerUrl = "https://..."
 local LOADER_URL = "https://raw.githubusercontent.com/wentik-dx/RobloxPlacesScripts/main/DermoChat/loader.lua"
 local CHAT_URL = "https://raw.githubusercontent.com/wentik-dx/RobloxPlacesScripts/main/DermoChat/chat.lua"
-local SERVER_URL = "http://127.0.0.1:9876"
+local SERVER_URL = "https://critically-cultured-skater.cloudpub.ru"
 
 local function getenv()
     return (type(getgenv) == "function" and getgenv()) or _G

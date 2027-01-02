@@ -137,7 +137,7 @@ check(Util.formatTime(0):match("^%d%d:%d%d$") ~= nil, "formatTime")
 
 Util.env.DermoMemoryConfig = nil
 local cfg = Util.loadConfig()
-eq(cfg.serverUrl, "http://127.0.0.1:9876", "default server")
+eq(cfg.serverUrl, "https://critically-cultured-skater.cloudpub.ru", "default server")
 check(cfg.replaceOriginal == true, "default replaceOriginal")
 local saved, mode = Util.saveConfig({ serverUrl = "http://10.0.0.5:9876/", replaceOriginal = false, autoexec = true })
 check(saved, "save config works without fs")
